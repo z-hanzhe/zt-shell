@@ -32,6 +32,11 @@ export const UPDATE_SOURCES: ReadonlyArray<{
 
 /** 校验并规范化代理，禁止在偏好中保存认证信息。 */
 export function normalizeUpdatePreferences(value: UpdatePreferences): UpdatePreferences {
+  if (typeof value.autoCheck !== "boolean" || typeof value.useProxy !== "boolean" ||
+      typeof value.proxyUrl !== "string" || typeof value.proxyUsername !== "string" ||
+      (value.proxyCredentialId !== null && typeof value.proxyCredentialId !== "string")) {
+    throw new Error("更新设置格式不正确");
+  }
   if (!UPDATE_SOURCES.some((source) => source.id === value.source)) throw new Error("暂不支持此更新源");
   const proxyUrl = value.proxyUrl.trim();
   if (proxyUrl || value.useProxy) {
@@ -45,15 +50,15 @@ export function normalizeUpdatePreferences(value: UpdatePreferences): UpdatePref
       throw new Error("请填写不含账号、密码或路径的 HTTP / HTTPS 代理地址");
     }
   }
-  const proxyUsername = value.proxyUsername?.trim() ?? "";
+  const proxyUsername = value.proxyUsername.trim();
   if (proxyUsername.includes(":")) throw new Error("代理用户名不能包含冒号");
   return {
-    autoCheck: value.autoCheck !== false,
+    autoCheck: value.autoCheck,
     source: value.source,
     useProxy: value.useProxy,
     proxyUrl,
     proxyUsername,
-    proxyCredentialId: value.proxyCredentialId ?? null,
+    proxyCredentialId: value.proxyCredentialId,
   };
 }
 

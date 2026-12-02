@@ -13,12 +13,15 @@ import {
 } from "../api";
 import type {
   ConnectionConfig,
+  ConnectionDraft,
   ConnectionFolder,
+  ConnectionFolderDraft,
   ConnectionSecretChanges,
   CredentialKey,
   CredentialWrite,
   SecretChange,
 } from "../types";
+import { collectFolderSubtree } from "../connectionTree";
 import { genId } from "../utils";
 
 /** 持久化文件名与键名 */
@@ -39,6 +42,40 @@ export const useConnectionsStore = defineStore("connections", () => {
   /** 串行持久化队列，单次失败会被队列吸收但仍返回给原调用方 */
   let persistQueue: Promise<void> = Promise.resolve();
 
+  /** 校验当前版本的连接与文件夹数据 */
+  function validateCurrentData(
+    savedConnections: ConnectionConfig[],
+    savedFolders: ConnectionFolder[]
+  ): void {
+    for (const connection of savedConnections) {
+      if (
+        typeof connection.hasPassword !== "boolean" ||
+        typeof connection.hasPassphrase !== "boolean" ||
+        (typeof connection.proxyId !== "string" && connection.proxyId !== null) ||
+        typeof connection.remark !== "string" ||
+        !Array.isArray(connection.tunnels) ||
+        typeof connection.monitorEnabled !== "boolean" ||
+        typeof connection.sftpEnabled !== "boolean" ||
+        (typeof connection.parentId !== "string" && connection.parentId !== null) ||
+        !Number.isInteger(connection.order) ||
+        connection.order < 0 ||
+        Object.prototype.hasOwnProperty.call(connection, "password") ||
+        Object.prototype.hasOwnProperty.call(connection, "passphrase")
+      ) {
+        throw new Error("连接数据格式不正确");
+      }
+    }
+    for (const folder of savedFolders) {
+      if (
+        (typeof folder.parentId !== "string" && folder.parentId !== null) ||
+        !Number.isInteger(folder.order) ||
+        folder.order < 0
+      ) {
+        throw new Error("文件夹数据格式不正确");
+      }
+    }
+  }
+
   /** 从本地加载连接与文件夹列表 */
   async function init() {
     store = await load(STORE_FILE, { defaults: {}, autoSave: false });
@@ -46,8 +83,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     const savedFolders = await store.get<ConnectionFolder[]>(FOLDER_KEY);
     connections.value = savedConns ?? [];
     folders.value = savedFolders ?? [];
+    validateCurrentData(connections.value, folders.value);
     expandedFolderIds.value = (await store.get<string[]>(EXPANDED_FOLDERS_KEY)) ?? [];
-    await migrateLegacyCredentials();
     await refreshCredentialAvailability();
     const folderIds = new Set(folders.value.map((folder) => folder.id));
     const validExpandedIds = expandedFolderIds.value.filter((id) => folderIds.has(id));
@@ -63,7 +100,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (!currentStore) return;
     const connectionSnapshot = connections.value.map((connection) => ({
       ...stripConnectionSecrets(connection),
-      tunnels: connection.tunnels?.map((tunnel) => ({ ...tunnel })),
+      tunnels: connection.tunnels.map((tunnel) => ({ ...tunnel })),
     }));
     const folderSnapshot = folders.value.map((folder) => ({ ...folder }));
     const expandedFolderSnapshot = [...expandedFolderIds.value];
@@ -78,8 +115,8 @@ export const useConnectionsStore = defineStore("connections", () => {
   }
 
   /** 从连接配置中移除仅允许短暂存在于内存中的凭据明文 */
-  function stripConnectionSecrets(config: ConnectionConfig): ConnectionConfig {
-    const sanitized = { ...config };
+  function stripConnectionSecrets<T extends ConnectionDraft>(config: T): T {
+    const sanitized = { ...config } as T;
     delete sanitized.password;
     delete sanitized.passphrase;
     return sanitized;
@@ -131,10 +168,10 @@ export const useConnectionsStore = defineStore("connections", () => {
       ...importedFolders.map((folder) => folder.id),
     ]);
     const importedParentById = new Map(
-      importedFolders.map((folder) => [folder.id, normalizeParentId(folder.parentId)])
+      importedFolders.map((folder) => [folder.id, folder.parentId])
     );
     for (const folder of importedFolders) {
-      const parentId = normalizeParentId(folder.parentId);
+      const parentId = folder.parentId;
       if (parentId !== null && !availableFolderIds.has(parentId)) {
         throw new Error(`导入文件夹 [ ${folder.name} ] 引用了不存在的父文件夹`);
       }
@@ -147,7 +184,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       }
     }
     for (const connection of importedConnections) {
-      const parentId = normalizeParentId(connection.parentId);
+      const parentId = connection.parentId;
       if (parentId !== null && !availableFolderIds.has(parentId)) {
         throw new Error(`导入连接 [ ${connection.name} ] 引用了不存在的父文件夹`);
       }
@@ -162,10 +199,10 @@ export const useConnectionsStore = defineStore("connections", () => {
   ): Map<string, number> {
     const rootIds = new Set<string>();
     for (const folder of nextFolders) {
-      if (normalizeParentId(folder.parentId) === null) rootIds.add(folder.id);
+      if (folder.parentId === null) rootIds.add(folder.id);
     }
     for (const connection of nextConnections) {
-      if (normalizeParentId(connection.parentId) === null) rootIds.add(connection.id);
+      if (connection.parentId === null) rootIds.add(connection.id);
     }
     const seen = new Set<string>();
     for (const id of rootOrderIds) {
@@ -194,42 +231,6 @@ export const useConnectionsStore = defineStore("connections", () => {
     return false;
   }
 
-  /** 将旧版 JSON 中的明文凭据迁移到系统凭据库，成功后再清除明文 */
-  async function migrateLegacyCredentials() {
-    const writes: CredentialWrite[] = [];
-    const deletes: CredentialKey[] = [];
-    const legacyPasswordIds = new Set<string>();
-    const legacyPassphraseIds = new Set<string>();
-    for (const connection of connections.value) {
-      if (typeof connection.password === "string") {
-        legacyPasswordIds.add(connection.id);
-        if (connection.password) {
-          writes.push({ kind: "connectionPassword", id: connection.id, value: connection.password });
-        } else deletes.push({ kind: "connectionPassword", id: connection.id });
-      }
-      if (typeof connection.passphrase === "string") {
-        legacyPassphraseIds.add(connection.id);
-        if (connection.passphrase) {
-          writes.push({ kind: "connectionPassphrase", id: connection.id, value: connection.passphrase });
-        } else deletes.push({ kind: "connectionPassphrase", id: connection.id });
-      }
-    }
-    if (writes.length > 0) await credentialsSetMany(writes);
-    if (deletes.length > 0) await credentialsDeleteMany(deletes);
-    if (legacyPasswordIds.size === 0 && legacyPassphraseIds.size === 0) return;
-    for (const connection of connections.value) {
-      if (legacyPasswordIds.has(connection.id)) {
-        connection.hasPassword = Boolean(connection.password);
-        delete connection.password;
-      }
-      if (legacyPassphraseIds.has(connection.id)) {
-        connection.hasPassphrase = Boolean(connection.passphrase);
-        delete connection.passphrase;
-      }
-    }
-    await persist();
-  }
-
   /** 检查系统凭据库中的凭据是否仍可用，并清理复制数据后失效的标记 */
   async function refreshCredentialAvailability() {
     const keys: CredentialKey[] = [];
@@ -251,26 +252,16 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (changed) await persist();
   }
 
-  /** 统一父级 id 表达 */
-  function normalizeParentId(parentId: string | null | undefined): string | null {
-    return parentId ?? null;
-  }
-
-  /** 判断项目是否属于指定父级 */
-  function belongsToParent(item: { parentId?: string | null }, parentId: string | null): boolean {
-    return normalizeParentId(item.parentId) === parentId;
-  }
-
   /** 计算同级末尾排序值 */
   function nextOrder(parentId: string | null): number {
     let maxOrder = -1;
     for (const folder of folders.value) {
-      if (belongsToParent(folder, parentId) && typeof folder.order === "number") {
+      if (folder.parentId === parentId) {
         maxOrder = Math.max(maxOrder, folder.order);
       }
     }
     for (const conn of connections.value) {
-      if (belongsToParent(conn, parentId) && typeof conn.order === "number") {
+      if (conn.parentId === parentId) {
         maxOrder = Math.max(maxOrder, conn.order);
       }
     }
@@ -293,11 +284,12 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   /** 新增或更新连接及其系统凭据，返回连接标识 */
   async function upsert(
-    config: ConnectionConfig,
+    config: ConnectionDraft,
     secretChanges?: ConnectionSecretChanges
   ): Promise<string> {
     if (!config.id) config.id = genId();
     const idx = connections.value.findIndex((c) => c.id === config.id);
+    const parentId = config.parentId;
     const current = idx >= 0 ? connections.value[idx] : undefined;
     const inferredChanges: ConnectionSecretChanges = secretChanges ?? {
       password:
@@ -332,22 +324,18 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (writes.length > 0) await credentialsSetMany(writes);
     if (deletes.length > 0) await credentialsDeleteMany(deletes);
 
+    const parentChanged = current !== undefined && current.parentId !== parentId;
+    const order = parentChanged
+      ? nextOrder(parentId)
+      : config.order ?? current?.order ?? nextOrder(parentId);
     const sanitized = stripConnectionSecrets({
       ...config,
-      hasPassword: passwordAvailable ?? current?.hasPassword ?? config.hasPassword ?? false,
-      hasPassphrase: passphraseAvailable ?? current?.hasPassphrase ?? config.hasPassphrase ?? false,
+      hasPassword: passwordAvailable ?? current?.hasPassword ?? config.hasPassword,
+      hasPassphrase: passphraseAvailable ?? current?.hasPassphrase ?? config.hasPassphrase,
+      order,
     });
-    const parentId = normalizeParentId(config.parentId);
-    sanitized.parentId = parentId;
-    if (idx >= 0) {
-      const parentChanged = normalizeParentId(current?.parentId) !== parentId;
-      if (parentChanged) sanitized.order = nextOrder(parentId);
-      else sanitized.order = sanitized.order ?? current?.order;
-      connections.value[idx] = sanitized;
-    } else {
-      sanitized.order = sanitized.order ?? nextOrder(parentId);
-      connections.value.push(sanitized);
-    }
+    if (idx >= 0) connections.value[idx] = sanitized;
+    else connections.value.push(sanitized);
     await persist();
     return sanitized.id;
   }
@@ -387,15 +375,15 @@ export const useConnectionsStore = defineStore("connections", () => {
       }
       return stripConnectionSecrets({
         ...connection,
-        tunnels: connection.tunnels?.map((tunnel) => ({ ...tunnel })),
-        parentId: normalizeParentId(connection.parentId),
+        tunnels: connection.tunnels.map((tunnel) => ({ ...tunnel })),
+        parentId: connection.parentId,
         hasPassword,
         hasPassphrase,
       });
     });
     const sanitizedFolders = importedFolders.map((folder) => ({
       ...folder,
-      parentId: normalizeParentId(folder.parentId),
+      parentId: folder.parentId,
     }));
     const appendedConnections = [...connections.value, ...sanitizedConnections];
     const appendedFolders = [...folders.value, ...sanitizedFolders];
@@ -467,31 +455,27 @@ export const useConnectionsStore = defineStore("connections", () => {
   }
 
   /** 新增或更新文件夹，返回其 id */
-  async function upsertFolder(folder: ConnectionFolder): Promise<string> {
+  async function upsertFolder(folder: ConnectionFolderDraft): Promise<string> {
     if (!folder.id) folder.id = genId();
     const idx = folders.value.findIndex((f) => f.id === folder.id);
-    const parentId = normalizeParentId(folder.parentId);
-    folder.parentId = parentId;
-    if (idx >= 0) {
-      const current = folders.value[idx];
-      const parentChanged = normalizeParentId(current.parentId) !== parentId;
-      if (parentChanged) folder.order = nextOrder(parentId);
-      else folder.order = folder.order ?? current.order;
-      folders.value[idx] = folder;
-    } else {
-      folder.order = folder.order ?? nextOrder(parentId);
-      folders.value.push(folder);
-    }
+    const parentId = folder.parentId;
+    const current = idx >= 0 ? folders.value[idx] : undefined;
+    const parentChanged = current !== undefined && current.parentId !== parentId;
+    const order = parentChanged
+      ? nextOrder(parentId)
+      : folder.order ?? current?.order ?? nextOrder(parentId);
+    const normalized: ConnectionFolder = { ...folder, order };
+    if (idx >= 0) folders.value[idx] = normalized;
+    else folders.value.push(normalized);
     await persist();
-    return folder.id;
+    return normalized.id;
   }
 
   /** 按给定 id 顺序重排同一父级下的连接和文件夹 */
   async function reorderItems(parentId: string | null, orderedIds: string[]) {
-    const normalizedParentId = normalizeParentId(parentId);
     const siblingIds = [
-      ...folders.value.filter((folder) => belongsToParent(folder, normalizedParentId)).map((folder) => folder.id),
-      ...connections.value.filter((conn) => belongsToParent(conn, normalizedParentId)).map((conn) => conn.id),
+      ...folders.value.filter((folder) => folder.parentId === parentId).map((folder) => folder.id),
+      ...connections.value.filter((conn) => conn.parentId === parentId).map((conn) => conn.id),
     ];
     const siblingSet = new Set(siblingIds);
     const seen = new Set<string>();
@@ -510,26 +494,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (changed) await persist();
   }
 
-  /** 收集指定文件夹的全部子孙文件夹 id（含自身） */
-  function collectFolderIds(id: string): Set<string> {
-    const ids = new Set<string>([id]);
-    let changed = true;
-    // 反复扫描直至没有新的子文件夹被纳入
-    while (changed) {
-      changed = false;
-      for (const folder of folders.value) {
-        if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-          ids.add(folder.id);
-          changed = true;
-        }
-      }
-    }
-    return ids;
-  }
-
   /** 递归删除文件夹，连同其下全部子文件夹与连接一并移除 */
   async function removeFolderRecursive(id: string) {
-    const ids = collectFolderIds(id);
+    const ids = collectFolderSubtree(id, folders.value);
     const removedConnectionIds = connections.value
       .filter((connection) => connection.parentId && ids.has(connection.parentId))
       .map((connection) => connection.id);
@@ -548,7 +515,7 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   /** 统计文件夹内含的连接数与子文件夹数（递归） */
   function countFolderContents(id: string): { connCount: number; folderCount: number } {
-    const ids = collectFolderIds(id);
+    const ids = collectFolderSubtree(id, folders.value);
     // 自身不计入子文件夹数
     const folderCount = ids.size - 1;
     const connCount = connections.value.filter(
@@ -566,7 +533,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     const forbidden = new Set<string>();
     for (const id of ids) {
       if (folders.value.some((f) => f.id === id)) {
-        for (const sub of collectFolderIds(id)) forbidden.add(sub);
+        for (const sub of collectFolderSubtree(id, folders.value)) forbidden.add(sub);
       }
     }
     if (targetParentId && forbidden.has(targetParentId)) return;
@@ -582,7 +549,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       }
     }
     for (const conn of connections.value) {
-      const current = conn.parentId ?? null;
+      const current = conn.parentId;
       if (idSet.has(conn.id) && current !== targetParentId) {
         conn.parentId = targetParentId;
         conn.order = targetOrder++;
@@ -596,11 +563,11 @@ export const useConnectionsStore = defineStore("connections", () => {
   async function duplicateConnection(id: string): Promise<string | null> {
     const source = connections.value.find((c) => c.id === id);
     if (!source) return null;
-    const parentId = source.parentId ?? null;
+    const parentId = source.parentId;
     // 同级现有名称集合，用于避免复制名重复
     const siblingNames = new Set(
       connections.value
-        .filter((c) => (c.parentId ?? null) === parentId)
+        .filter((c) => c.parentId === parentId)
         .map((c) => c.name)
     );
     let name = `${source.name} - 复制`;

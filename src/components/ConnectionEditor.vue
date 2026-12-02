@@ -6,6 +6,7 @@ import { reactive, ref, watch } from "vue";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
   ConnectionConfig,
+  ConnectionDraft,
   ConnectionSecretChanges,
   TunnelConfig,
 } from "../types";
@@ -27,7 +28,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  (e: "save", config: ConnectionConfig, secretChanges: ConnectionSecretChanges): void;
+  (e: "save", config: ConnectionDraft, secretChanges: ConnectionSecretChanges): void;
   (e: "cancel"): void;
 }>();
 
@@ -46,7 +47,7 @@ const activeSection = ref<SettingsSectionId>("connection");
 const { dialogRef, onDialogHeaderPointerDown } = useDialogDrag();
 
 /** 表单默认值 */
-function defaults(): ConnectionConfig {
+function defaults(): ConnectionDraft {
   return {
     id: "",
     name: "",
@@ -55,8 +56,10 @@ function defaults(): ConnectionConfig {
     username: "root",
     authType: "password",
     password: "",
+    hasPassword: false,
     privateKeyPath: "",
     passphrase: "",
+    hasPassphrase: false,
     proxyId: null,
     remark: "",
     tunnels: [],
@@ -67,11 +70,11 @@ function defaults(): ConnectionConfig {
   };
 }
 
-const form = reactive<ConnectionConfig>(defaults());
+const form = reactive<ConnectionDraft>(defaults());
 
 /** 克隆隧道列表，避免未保存编辑直接影响原配置 */
-function cloneTunnels(tunnels: TunnelConfig[] | undefined): TunnelConfig[] {
-  return (tunnels ?? []).map((tunnel) => ({ ...tunnel }));
+function cloneTunnels(tunnels: TunnelConfig[]): TunnelConfig[] {
+  return tunnels.map((tunnel) => ({ ...tunnel }));
 }
 
 // 打开时载入待编辑数据
@@ -79,9 +82,7 @@ watch(
   () => props.model,
   (m) => {
     Object.assign(form, defaults(), m ?? {}, {
-      tunnels: cloneTunnels(m?.tunnels),
-      monitorEnabled: m?.monitorEnabled !== false,
-      sftpEnabled: m?.sftpEnabled !== false,
+      tunnels: m ? cloneTunnels(m.tunnels) : [],
     });
     activeSection.value = "connection";
   },

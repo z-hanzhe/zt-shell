@@ -130,7 +130,7 @@ export const useSessionsStore = defineStore("sessions", () => {
     setStatus(current.id, "connected");
     current.activity = false;
     // 连接成功后启动持续监控，与激活的选项卡无关
-    if (current.config.monitorEnabled !== false) useMonitorStore().start(current.id);
+    if (current.config.monitorEnabled) useMonitorStore().start(current.id);
     return reopenInPlace;
   }
 
@@ -162,9 +162,9 @@ export const useSessionsStore = defineStore("sessions", () => {
       name: config.name || config.host,
       config: {
         ...config,
-        tunnels: config.tunnels?.map((tunnel) => ({ ...tunnel })),
-        monitorEnabled: config.monitorEnabled !== false,
-        sftpEnabled: config.sftpEnabled !== false,
+        tunnels: config.tunnels.map((tunnel) => ({ ...tunnel })),
+        monitorEnabled: config.monitorEnabled,
+        sftpEnabled: config.sftpEnabled,
       },
       status: "connecting",
       activity: false,

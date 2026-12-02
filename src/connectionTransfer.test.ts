@@ -25,13 +25,17 @@ function connection(overrides = {}) {
     username: "root",
     authType: "password",
     password: "connection-password",
+    hasPassword: true,
     privateKeyPath: undefined,
     passphrase: undefined,
+    hasPassphrase: false,
     proxyId: null,
     remark: "测试备注",
     tunnels: [],
+    monitorEnabled: true,
+    sftpEnabled: true,
     parentId: null,
-    order: undefined,
+    order: 0,
     ...overrides,
   };
 }
@@ -42,7 +46,7 @@ function folder(overrides = {}) {
     id: "folder-default",
     name: "默认文件夹",
     parentId: null,
-    order: undefined,
+    order: 0,
     ...overrides,
   };
 }
@@ -57,6 +61,7 @@ function proxy(overrides = {}) {
     port: 1080,
     username: "proxy-user",
     password: "proxy-password",
+    hasPassword: true,
     ...overrides,
   };
 }
@@ -449,19 +454,18 @@ test("嵌套文件夹导出后导入会回到原文件夹并复用同名子文�
   assert.equal(plan.summary.renamedConnectionCount, 2);
 });
 
-test("导入追加前保留旧的无 order 根层显示顺序", () => {
+test("本地连接数据缺少排序值时拒绝导入计划", () => {
   const snapshot = {
-    folders: [folder({ id: "folder-old", name: "Z 文件夹", order: undefined })],
-    connections: [connection({ id: "connection-old", name: "A 连接", order: undefined })],
+    folders: [{ ...folder({ id: "folder-invalid", name: "无序文件夹" }), order: undefined }],
+    connections: [connection({ id: "connection-invalid", name: "无序连接", order: undefined })],
     proxies: [],
   };
-  const plan = planConnectionImport(
-    exportFile({ connections: [fileConnection({ name: "新增连接" })] }),
-    snapshot,
-    { idFactory: sequentialIdFactory("append") }
+  assert.throws(
+    () => planConnectionImport(exportFile({ connections: [fileConnection({ name: "新增连接" })] }), snapshot, {
+      idFactory: sequentialIdFactory("append"),
+    }),
+    /排序值/
   );
-  assert.deepEqual(plan.rootOrderIds, ["folder-old", "connection-old", plan.connections[0].id]);
-  assert.equal(plan.connections[0].order, 2);
 });
 
 test("相同配置的多个导入代理合并为一条，首次引用代理保留名称", () => {

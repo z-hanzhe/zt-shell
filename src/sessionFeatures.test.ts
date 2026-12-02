@@ -1,26 +1,12 @@
 // @ts-nocheck
 
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import "../scripts/test/register-ts-imports.mjs";
 import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { mockIPC } from "@tauri-apps/api/mocks";
 
-// 仅在当前测试进程中补全应用模块的 TypeScript 扩展名。
-registerHooks({
-  /** 兼容前端源码由 Vite 解析的无扩展名相对导入 */
-  resolve(specifier, context, nextResolve) {
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (error.code === "ERR_MODULE_NOT_FOUND" && specifier.startsWith(".")) {
-        return nextResolve(`${specifier}.ts`, context);
-      }
-      throw error;
-    }
-  },
-});
 
 const { useSessionsStore } = await import("./stores/sessions.ts");
 const { useMonitorStore } = await import("./stores/monitor.ts");
@@ -36,6 +22,17 @@ function connection(overrides = {}) {
     port: 22,
     username: "tester",
     authType: "password",
+    hasPassword: false,
+    privateKeyPath: undefined,
+    passphrase: undefined,
+    hasPassphrase: false,
+    proxyId: null,
+    remark: "",
+    tunnels: [],
+    monitorEnabled: true,
+    sftpEnabled: true,
+    parentId: null,
+    order: 0,
     ...overrides,
   };
 }
@@ -96,7 +93,7 @@ test("本机持久化及复制连接保留功能开关", async () => {
   }
 });
 
-test("旧连接默认启用两个功能，并启动一次监控采集", async () => {
+test("当前连接配置启用功能开关，并启动一次监控采集", async () => {
   const { store, monitor, calls, timers } = setup();
   await store.open(connection());
   const session = store.activeSession;

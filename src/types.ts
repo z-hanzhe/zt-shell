@@ -61,7 +61,7 @@ export interface ProxyConfig {
   /** SOCKS5 密码或 HTTP Basic 密码 */
   password?: string;
   /** 系统凭据库中是否已有代理密码 */
-  hasPassword?: boolean;
+  hasPassword: boolean;
 }
 
 /** SSH 隧道配置 */
@@ -84,7 +84,7 @@ export interface TunnelConfig {
   targetPort?: number;
 }
 
-/** 连接配置 */
+/** 当前版本的连接配置 */
 export interface ConnectionConfig {
   id: string;
   name: string;
@@ -94,26 +94,29 @@ export interface ConnectionConfig {
   authType: AuthType;
   password?: string;
   /** 系统凭据库中是否已有登录密码 */
-  hasPassword?: boolean;
+  hasPassword: boolean;
   privateKeyPath?: string;
   passphrase?: string;
   /** 系统凭据库中是否已有私钥口令 */
-  hasPassphrase?: boolean;
-  /** 使用的共享代理 id，空或 null 表示直连 */
-  proxyId?: string | null;
+  hasPassphrase: boolean;
+  /** 使用的共享代理 id，null 表示直连 */
+  proxyId: string | null;
   /** 用户备注 */
-  remark?: string;
+  remark: string;
   /** 当前连接的隧道列表，运行时每个会话独立启动 */
-  tunnels?: TunnelConfig[];
-  /** 是否启用性能监控，旧配置未指定时默认开启，仅在本机保存 */
-  monitorEnabled?: boolean;
-  /** 是否启用 SFTP，旧配置未指定时默认开启，仅在本机保存 */
-  sftpEnabled?: boolean;
-  /** 所属文件夹 id，空或 null 表示位于根目录 */
-  parentId?: string | null;
+  tunnels: TunnelConfig[];
+  /** 是否启用性能监控，仅在本机保存 */
+  monitorEnabled: boolean;
+  /** 是否启用 SFTP，仅在本机保存 */
+  sftpEnabled: boolean;
+  /** 所属文件夹 id，null 表示位于根目录 */
+  parentId: string | null;
   /** 同级显示顺序，由连接管理器维护 */
-  order?: number;
+  order: number;
 }
+
+/** 连接编辑表单允许暂未分配排序值 */
+export type ConnectionDraft = Omit<ConnectionConfig, "order"> & { order?: number };
 
 /** 会话连接信息条目类别 */
 export type ExtensionKind = "proxy" | "tunnel";
@@ -253,8 +256,11 @@ export interface ConnectionFolder {
   /** 父文件夹 id，null 表示位于根目录 */
   parentId: string | null;
   /** 同级显示顺序，由连接管理器维护 */
-  order?: number;
+  order: number;
 }
+
+/** 新建文件夹时允许暂未分配排序值 */
+export type ConnectionFolderDraft = Omit<ConnectionFolder, "order"> & { order?: number };
 
 /** SFTP 文件条目 */
 export interface FileEntry {

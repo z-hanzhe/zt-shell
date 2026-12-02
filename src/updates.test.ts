@@ -1,21 +1,11 @@
 // @ts-nocheck
 
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import "../scripts/test/register-ts-imports.mjs";
 import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 import { mockIPC } from "@tauri-apps/api/mocks";
 
-registerHooks({
-  /** 兼容 Vite 使用的无扩展名相对导入。 */
-  resolve(specifier, context, nextResolve) {
-    try { return nextResolve(specifier, context); }
-    catch (error) {
-      if (error.code === "ERR_MODULE_NOT_FOUND" && specifier.startsWith(".")) return nextResolve(`${specifier}.ts`, context);
-      throw error;
-    }
-  },
-});
 const { UPDATE_PAGES, UPDATE_SOURCES, useUpdatesStore, normalizeUpdatePreferences } = await import("./stores/updates.ts");
 const { openExternalUrl } = await import("./api.ts");
 
@@ -46,7 +36,17 @@ function setup(saved = new Map(), handler = () => undefined, secrets = new Map()
 }
 
 test("启动并发初始化只检查一次，并使用保存的代理", async () => {
-  const saved = new Map([["preferences", { source: "github", useProxy: true, proxyUrl: "http://127.0.0.1:8080" }]]);
+  const saved = new Map([[
+    "preferences",
+    {
+      autoCheck: true,
+      source: "github",
+      useProxy: true,
+      proxyUrl: "http://127.0.0.1:8080",
+      proxyUsername: "",
+      proxyCredentialId: null,
+    },
+  ]]);
   const { store, calls } = setup(saved);
   await Promise.all([store.init(), store.init(), store.init()]);
   const checks = calls.filter((call) => call.command === "updater_check");
@@ -58,7 +58,17 @@ test("启动并发初始化只检查一次，并使用保存的代理", async ()
 });
 
 test("关闭自动检查后启动不发请求，仍可手动检查", async () => {
-  const saved = new Map([["preferences", { source: "github", useProxy: false, proxyUrl: "", autoCheck: false }]]);
+  const saved = new Map([[
+    "preferences",
+    {
+      autoCheck: false,
+      source: "github",
+      useProxy: false,
+      proxyUrl: "",
+      proxyUsername: "",
+      proxyCredentialId: null,
+    },
+  ]]);
   const { store, calls } = setup(saved);
   await Promise.all([store.init(), store.init()]);
   assert.equal(store.preferences.autoCheck, false);
@@ -138,12 +148,32 @@ test("四个更新源按指定顺序展示，保存后跨启动使用对应来�
     assert.equal(second.calls.find((call) => call.command === "updater_check").args.source, id);
     assert.equal(second.calls.find((call) => call.command === "updater_check").args.proxy, null);
   }
-  assert.throws(() => normalizeUpdatePreferences({ source: "unknown", useProxy: false, proxyUrl: "" }), /暂不支持此更新源/);
+  assert.throws(
+    () => normalizeUpdatePreferences({
+      autoCheck: true,
+      source: "unknown",
+      useProxy: false,
+      proxyUrl: "",
+      proxyUsername: "",
+      proxyCredentialId: null,
+    }),
+    /暂不支持此更新源/
+  );
 });
 
 test("所有更新源的仓库图标与发布页文字始终打开 GitHub，不触发更新检查", async () => {
   for (const { id } of UPDATE_SOURCES) {
-    const { store, calls } = setup(new Map([["preferences", { source: id, useProxy: false, proxyUrl: "", autoCheck: false }]]));
+    const { store, calls } = setup(new Map([[
+      "preferences",
+      {
+        autoCheck: false,
+        source: id,
+        useProxy: false,
+        proxyUrl: "",
+        proxyUsername: "",
+        proxyCredentialId: null,
+      },
+    ]]));
     await store.init();
     await openExternalUrl(UPDATE_PAGES.repositoryUrl);
     await openExternalUrl(UPDATE_PAGES.releaseUrl);
@@ -196,7 +226,11 @@ test("保存网络设置不会检查更新，手动检查时使用新配置", as
   const { store, calls } = setup();
   await store.init();
   assert.equal(calls.find((call) => call.command === "updater_check").args.proxy, null);
-  await store.savePreferences({ source: "github", useProxy: true, proxyUrl: " http://localhost:1234 " });
+  await store.savePreferences({
+    ...store.preferences,
+    useProxy: true,
+    proxyUrl: " http://localhost:1234 ",
+  });
   assert.equal(calls.filter((call) => call.command === "updater_check").length, 1);
   assert.equal(store.downloadReady, false);
   assert.equal(store.lastChecked, "");
@@ -213,7 +247,11 @@ test("切换代理后检查失败保留红点，但禁止使用旧代理下载",
   });
   await store.init();
   fail = true;
-  await store.savePreferences({ source: "github", useProxy: true, proxyUrl: "http://localhost:1234" });
+  await store.savePreferences({
+    ...store.preferences,
+    useProxy: true,
+    proxyUrl: "http://localhost:1234",
+  });
   await store.check();
   assert.equal(store.hasUpdate, true);
   assert.equal(store.downloadReady, false);
@@ -226,9 +264,17 @@ test("切换代理后检查失败保留红点，但禁止使用旧代理下载",
 
 test("切换更新源保留代理偏好，重新检查成功前禁止使用旧来源下载", async () => {
   let fail = false;
-  const { store, calls } = setup(new Map([["preferences", {
-    source: "github", useProxy: true, proxyUrl: "http://localhost:1234", proxyUsername: "用户", proxyCredentialId: "updater-proxy:已保存",
-  }]]), (command) => {
+  const { store, calls } = setup(new Map([[
+    "preferences",
+    {
+      autoCheck: true,
+      source: "github",
+      useProxy: true,
+      proxyUrl: "http://localhost:1234",
+      proxyUsername: "用户",
+      proxyCredentialId: "updater-proxy:已保存",
+    },
+  ]]), (command) => {
     if (command === "updater_check" && fail) return Promise.reject(new Error("更新源不可用"));
   });
   await store.init();

@@ -61,13 +61,7 @@ pub struct ProxyConfig {
     #[serde(default)]
     pub password: Option<String>,
     /// 系统凭据库中是否已有代理密码
-    #[serde(default)]
     pub has_password: bool,
-}
-
-/// 兼容旧配置中未指定的默认开启选项
-fn default_true() -> bool {
-    true
 }
 
 /// SSH 隧道配置
@@ -77,15 +71,12 @@ pub struct TunnelConfig {
     /// 隧道唯一标识
     pub id: String,
     /// 隧道显示名称
-    #[serde(default)]
     pub name: String,
     /// 隧道类型
     pub tunnel_type: TunnelType,
     /// 是否启用
-    #[serde(default)]
     pub enabled: bool,
     /// 是否仅接受监听端本机连接
-    #[serde(default = "default_true")]
     pub local_only: bool,
     /// 监听端口
     pub listen_port: u16,
@@ -117,7 +108,6 @@ pub struct ConnectionConfig {
     #[serde(default)]
     pub password: Option<String>,
     /// 系统凭据库中是否已有登录密码
-    #[serde(default)]
     pub has_password: bool,
     /// 私钥文件路径（私钥认证时使用）
     #[serde(default)]
@@ -126,22 +116,17 @@ pub struct ConnectionConfig {
     #[serde(default)]
     pub passphrase: Option<String>,
     /// 系统凭据库中是否已有私钥口令
-    #[serde(default)]
     pub has_passphrase: bool,
     /// 当前连接使用的代理配置快照，空表示直连
     #[serde(default)]
     pub proxy: Option<ProxyConfig>,
     /// 用户备注，后端建连暂不使用
-    #[serde(default)]
-    pub remark: Option<String>,
+    pub remark: String,
     /// 当前连接的隧道列表，运行时每个会话独立启动
-    #[serde(default)]
     pub tunnels: Vec<TunnelConfig>,
-    /// 是否启用性能监控，旧配置默认开启
-    #[serde(default = "default_true")]
+    /// 是否启用性能监控
     pub monitor_enabled: bool,
-    /// 是否启用 SFTP，旧配置默认开启
-    #[serde(default = "default_true")]
+    /// 是否启用 SFTP
     pub sftp_enabled: bool,
 }
 
@@ -222,7 +207,6 @@ pub struct HostKeyApproval {
     /// 是否允许替换当前主机与端口的已有可信密钥
     pub replace_existing: bool,
     /// 是否将本次授权写入本机主机密钥记录；关闭时仅对当前 SSH 会话生效
-    #[serde(default = "default_true")]
     pub persist: bool,
 }
 

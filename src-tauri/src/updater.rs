@@ -57,7 +57,6 @@ impl UpdateSource {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProxy {
     url: String,
-    #[serde(default)]
     username: String,
     credential_id: Option<String>,
 }

@@ -24,11 +24,23 @@ export const useProxiesStore = defineStore("proxies", () => {
   /** 串行持久化队列，单次失败会被队列吸收但仍返回给原调用方 */
   let persistQueue: Promise<void> = Promise.resolve();
 
+  /** 校验当前版本的代理数据 */
+  function validateCurrentData(savedProxies: ProxyConfig[]): void {
+    for (const proxy of savedProxies) {
+      if (
+        typeof proxy.hasPassword !== "boolean" ||
+        Object.prototype.hasOwnProperty.call(proxy, "password")
+      ) {
+        throw new Error("代理数据格式不正确");
+      }
+    }
+  }
+
   /** 从本地加载代理列表 */
   async function init() {
     store = await load(STORE_FILE, { defaults: {}, autoSave: false });
     proxies.value = (await store.get<ProxyConfig[]>(STORE_KEY)) ?? [];
-    await migrateLegacyCredentials();
+    validateCurrentData(proxies.value);
     await refreshCredentialAvailability();
   }
 
@@ -78,28 +90,6 @@ export const useProxiesStore = defineStore("proxies", () => {
     }
   }
 
-  /** 将旧版 JSON 中的代理密码迁移到系统凭据库 */
-  async function migrateLegacyCredentials() {
-    const writes: CredentialWrite[] = [];
-    const deletes: CredentialKey[] = [];
-    const legacyIds = new Set<string>();
-    for (const proxy of proxies.value) {
-      if (typeof proxy.password !== "string") continue;
-      legacyIds.add(proxy.id);
-      if (proxy.password) writes.push({ kind: "proxyPassword", id: proxy.id, value: proxy.password });
-      else deletes.push({ kind: "proxyPassword", id: proxy.id });
-    }
-    if (writes.length > 0) await credentialsSetMany(writes);
-    if (deletes.length > 0) await credentialsDeleteMany(deletes);
-    if (legacyIds.size === 0) return;
-    for (const proxy of proxies.value) {
-      if (!legacyIds.has(proxy.id)) continue;
-      proxy.hasPassword = Boolean(proxy.password);
-      delete proxy.password;
-    }
-    await persist();
-  }
-
   /** 检查系统凭据库中的代理密码是否仍可用 */
   async function refreshCredentialAvailability() {
     const keys: CredentialKey[] = proxies.value
@@ -129,7 +119,7 @@ export const useProxiesStore = defineStore("proxies", () => {
           : { mode: "clear" }
         : { mode: "keep" }
     );
-    let hasPassword = current?.hasPassword ?? config.hasPassword ?? false;
+    let hasPassword = current?.hasPassword ?? config.hasPassword;
     if (inferredChange.mode === "set" && inferredChange.value) {
       await credentialsSetMany([{ kind: "proxyPassword", id, value: inferredChange.value }]);
       hasPassword = true;

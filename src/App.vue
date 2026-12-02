@@ -548,7 +548,7 @@ onBeforeUnmount(() => {
             ref="bottomPanelRef"
             :session-id="active?.id ?? ''"
             :connected="activeConnected"
-            :sftp-enabled="active?.config.sftpEnabled !== false"
+            :sftp-enabled="active ? active.config.sftpEnabled : false"
             :active="showBottomRegion"
             @sync-terminal-path="syncTerminalPath"
             @sync-file-path="syncFilePath"

@@ -2,6 +2,7 @@
  * 连接导入导出的纯数据算法：负责外部契约、范围筛选、严格校验与合并计划生成。
  */
 
+import { collectFolderSubtree, compareSiblings, indexSiblings, type ConnectionTreeItem } from "./connectionTree.ts";
 import type {
   AuthType,
   ConnectionConfig,
@@ -134,13 +135,7 @@ export interface ComparableProxyConfig {
 
 type UnknownRecord = Record<string, unknown>;
 
-type TreeNode = {
-  kind: "folder" | "connection";
-  key: string;
-  name: string;
-  parentKey: string | null;
-  order: number | undefined;
-};
+type TreeNode = ConnectionTreeItem & { key: string };
 
 type OrderedTree = {
   traversal: TreeNode[];
@@ -497,14 +492,9 @@ export function serializeConnectionExport(value: unknown): string {
   return `${JSON.stringify(validateConnectionExport(value), null, 2)}\n`;
 }
 
-/** 统一连接或文件夹的父级表达 */
-function normalizeParentId(parentId: string | null | undefined): string | null {
-  return parentId ?? null;
-}
-
 /** 校验本地排序值是否可用于连接管理器比较 */
 function assertValidLocalOrder(order: number | undefined, label: string): void {
-  if (order !== undefined && (!Number.isInteger(order) || order < 0)) {
+  if (order === undefined || !Number.isInteger(order) || order < 0) {
     throw transferError(`${label}的排序值必须是非负整数`);
   }
 }
@@ -536,10 +526,10 @@ function indexSnapshot(snapshot: ConnectionTransferSnapshot): SnapshotIndexes {
   }
 
   const folderParents = new Map<string, string | null>();
-  for (const folder of snapshot.folders) folderParents.set(folder.id, normalizeParentId(folder.parentId));
+  for (const folder of snapshot.folders) folderParents.set(folder.id, folder.parentId);
   assertValidParentGraph(folderParents, "本地文件夹");
   for (const connection of snapshot.connections) {
-    const parentId = normalizeParentId(connection.parentId);
+    const parentId = connection.parentId;
     if (parentId !== null && !folderById.has(parentId)) {
       throw transferError(`本地连接 [ ${connection.name} ] 引用了不存在的文件夹 [ ${parentId} ]`);
     }
@@ -552,28 +542,11 @@ function treeNodeKey(node: Pick<TreeNode, "kind" | "key">): string {
   return `${node.kind}:${node.key}`;
 }
 
-/** 按连接管理器当前规则比较同层节点 */
-function compareTreeNodes(a: TreeNode, b: TreeNode): number {
-  if (a.order !== undefined || b.order !== undefined) {
-    const orderDiff = (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER);
-    if (orderDiff !== 0) return orderDiff;
-  }
-  if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
-  return a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true, sensitivity: "base" });
-}
-
 /** 对扁平节点按树形显示顺序遍历，并为每个同层节点生成连续排序值 */
 function orderTreeNodes(nodes: readonly TreeNode[]): OrderedTree {
-  const childrenByParent = new Map<string | null, TreeNode[]>();
-  for (const node of nodes) {
-    const siblings = childrenByParent.get(node.parentKey) ?? [];
-    siblings.push(node);
-    childrenByParent.set(node.parentKey, siblings);
-  }
-
+  const childrenByParent = indexSiblings(nodes);
   const orderByNode = new Map<string, number>();
   for (const siblings of childrenByParent.values()) {
-    siblings.sort(compareTreeNodes);
     siblings.forEach((node, index) => orderByNode.set(treeNodeKey(node), index));
   }
 
@@ -590,22 +563,6 @@ function orderTreeNodes(nodes: readonly TreeNode[]): OrderedTree {
   }
   if (traversal.length !== nodes.length) throw transferError("树形数据包含无法到达根层的项目");
   return { traversal, orderByNode };
-}
-
-/** 收集指定文件夹及其全部后代 */
-function collectFolderSubtree(rootId: string, folders: readonly ConnectionFolder[]): Set<string> {
-  const ids = new Set<string>([rootId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const folder of folders) {
-      if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-        ids.add(folder.id);
-        changed = true;
-      }
-    }
-  }
-  return ids;
 }
 
 /** 将内部隧道显式映射为 V1 白名单字段 */
@@ -637,9 +594,9 @@ function exportConnection(
     password: null,
     privateKeyPath: connection.privateKeyPath ?? null,
     passphrase: null,
-    proxyRef: connection.proxyId ?? null,
-    remark: connection.remark ?? null,
-    tunnels: (connection.tunnels ?? []).map(exportTunnel),
+    proxyRef: connection.proxyId,
+    remark: connection.remark,
+    tunnels: connection.tunnels.map(exportTunnel),
     parentRef,
     order,
   };
@@ -680,7 +637,7 @@ export function buildConnectionExport(
       if (!indexes.folderById.has(scope.id)) throw transferError(`找不到待导出的文件夹 [ ${scope.id} ]`);
       includedFolderIds = collectFolderSubtree(scope.id, snapshot.folders);
       includedConnections = snapshot.connections.filter((connection) => {
-        const parentId = normalizeParentId(connection.parentId);
+        const parentId = connection.parentId;
         return parentId !== null && includedFolderIds.has(parentId);
       });
       exportedFolderRootId = scope.id;
@@ -702,17 +659,17 @@ export function buildConnectionExport(
       kind: "folder",
       key: folder.id,
       name: folder.name,
-      parentKey: folder.id === exportedFolderRootId ? null : normalizeParentId(folder.parentId),
-      order: folder.id === exportedFolderRootId ? undefined : folder.order,
+      parentId: folder.id === exportedFolderRootId ? null : folder.parentId,
+      order: folder.order,
     });
   }
   for (const connection of includedConnections) {
     nodes.push({
-      kind: "connection",
+      kind: "conn",
       key: connection.id,
       name: connection.name,
-      parentKey: scope.kind === "connection" ? null : normalizeParentId(connection.parentId),
-      order: scope.kind === "connection" ? undefined : connection.order,
+      parentId: scope.kind === "connection" ? null : connection.parentId,
+      order: connection.order,
     });
   }
 
@@ -725,11 +682,11 @@ export function buildConnectionExport(
     if (node.kind === "folder") {
       const folder = indexes.folderById.get(node.key);
       if (!folder) throw transferError(`找不到待导出的文件夹 [ ${node.key} ]`);
-      folders.push({ ref: folder.id, name: folder.name, parentRef: node.parentKey, order });
+      folders.push({ ref: folder.id, name: folder.name, parentRef: node.parentId, order });
     } else {
       const connection = indexes.connectionById.get(node.key);
       if (!connection) throw transferError(`找不到待导出的连接 [ ${node.key} ]`);
-      connections.push(exportConnection(connection, node.parentKey, order));
+      connections.push(exportConnection(connection, node.parentId, order));
     }
   }
 
@@ -758,15 +715,18 @@ export function buildConnectionExport(
   });
 }
 
-/** 创建只比较有效代理配置且忽略 id 与名称的稳定指纹 */
-export function createProxyConfigFingerprint(proxy: ComparableProxyConfig): string {
+/** 比对代理的有效配置。筛选待凭据库核验的候选时只比较协议、地址、端口和用户名。 */
+export function createProxyConfigFingerprint(
+  proxy: ComparableProxyConfig,
+  scope: "full" | "endpoint" = "full"
+): string {
   const fields: Array<string | number> = [
     proxy.proxyType,
     proxy.host.trim().toLowerCase(),
     proxy.port,
     proxy.username?.trim() ?? "",
   ];
-  if (proxy.proxyType === "socks5" || proxy.proxyType === "http") fields.push(proxy.password ?? "");
+  if (scope === "full" && (proxy.proxyType === "socks5" || proxy.proxyType === "http")) fields.push(proxy.password ?? "");
   return JSON.stringify(fields);
 }
 
@@ -798,7 +758,7 @@ function collectReservedIds(snapshot: ConnectionTransferSnapshot): Set<string> {
   for (const folder of snapshot.folders) ids.add(folder.id);
   for (const connection of snapshot.connections) {
     ids.add(connection.id);
-    for (const tunnel of connection.tunnels ?? []) ids.add(tunnel.id);
+    for (const tunnel of connection.tunnels) ids.add(tunnel.id);
   }
   for (const proxy of snapshot.proxies) ids.add(proxy.id);
   return ids;
@@ -810,15 +770,15 @@ function exportFileTreeNodes(file: ConnectionExportFileV1): TreeNode[] {
     kind: "folder",
     key: folder.ref,
     name: folder.name,
-    parentKey: folder.parentRef,
+    parentId: folder.parentRef,
     order: folder.order,
   }));
   for (const connection of file.connections) {
     nodes.push({
-      kind: "connection",
+      kind: "conn",
       key: connection.ref,
       name: connection.name,
-      parentKey: connection.parentRef,
+      parentId: connection.parentRef,
       order: connection.order,
     });
   }
@@ -847,6 +807,7 @@ function importProxy(proxy: ConnectionExportProxyV1, id: string): ProxyConfig {
       proxy.proxyType === "socks5" || proxy.proxyType === "http"
         ? proxy.password ?? undefined
         : undefined,
+    hasPassword: false,
   };
 }
 
@@ -872,29 +833,29 @@ function importTunnel(
 function currentRootNodes(snapshot: ConnectionTransferSnapshot): TreeNode[] {
   const nodes: TreeNode[] = [];
   for (const folder of snapshot.folders) {
-    if (normalizeParentId(folder.parentId) === null) {
-      nodes.push({ kind: "folder", key: folder.id, name: folder.name, parentKey: null, order: folder.order });
+    if (folder.parentId === null) {
+      nodes.push({ kind: "folder", key: folder.id, name: folder.name, parentId: null, order: folder.order });
     }
   }
   for (const connection of snapshot.connections) {
-    if (normalizeParentId(connection.parentId) === null) {
+    if (connection.parentId === null) {
       nodes.push({
-        kind: "connection",
+        kind: "conn",
         key: connection.id,
         name: connection.name,
-        parentKey: null,
+        parentId: null,
         order: connection.order,
       });
     }
   }
-  return nodes.sort(compareTreeNodes);
+  return nodes.sort(compareSiblings);
 }
 
 /** 为每个现有父级建立连接名称占用集合 */
 function existingNamesByParent(snapshot: ConnectionTransferSnapshot): Map<string | null, Set<string>> {
   const namesByParent = new Map<string | null, Set<string>>();
   for (const connection of snapshot.connections) {
-    const parentId = normalizeParentId(connection.parentId);
+    const parentId = connection.parentId;
     const names = namesByParent.get(parentId) ?? new Set<string>();
     names.add(connection.name);
     namesByParent.set(parentId, names);
@@ -908,7 +869,7 @@ function existingFolderIdsByParentAndName(
 ): Map<string | null, Map<string, string>> {
   const idsByParentAndName = new Map<string | null, Map<string, string>>();
   for (const folder of snapshot.folders) {
-    const parentId = normalizeParentId(folder.parentId);
+    const parentId = folder.parentId;
     const idsByName = idsByParentAndName.get(parentId) ?? new Map<string, string>();
     if (!idsByName.has(folder.name)) idsByName.set(folder.name, folder.id);
     idsByParentAndName.set(parentId, idsByName);
@@ -923,8 +884,8 @@ function createImportOrderAllocator(
   const nextOrderByParent = new Map<string, number>();
   /** 将现有同层内容纳入下一个排序值计算 */
   const includeItem = (item: ConnectionFolder | ConnectionConfig) => {
-    const parentId = normalizeParentId(item.parentId);
-    if (parentId === null || typeof item.order !== "number") return;
+    const parentId = item.parentId;
+    if (parentId === null) return;
     nextOrderByParent.set(parentId, Math.max(nextOrderByParent.get(parentId) ?? 0, item.order + 1));
   };
   snapshot.folders.forEach(includeItem);
@@ -969,7 +930,7 @@ export function planConnectionImport(
     const originalFolderId =
       originalFolder &&
       originalFolder.name === sourceFolder.name &&
-      (sourceFolder.parentRef === null || normalizeParentId(originalFolder.parentId) === parentId)
+      (sourceFolder.parentRef === null || originalFolder.parentId === parentId)
         ? originalFolder.id
         : undefined;
     const reusableId =
@@ -1013,7 +974,7 @@ export function planConnectionImport(
     reusedProxyCount += 1;
   }
   for (const node of fileTree.traversal) {
-    if (node.kind !== "connection") continue;
+    if (node.kind !== "conn") continue;
     const connection = connectionByRef.get(node.key);
     if (!connection) throw transferError(`找不到连接引用 [ ${node.key} ]`);
     const proxyRef = connection.proxyRef;
@@ -1081,6 +1042,7 @@ export function planConnectionImport(
       port: sourceConnection.port,
       username: sourceConnection.username,
       authType: sourceConnection.authType,
+      hasPassword: false,
       password:
         sourceConnection.authType === "password"
           ? sourceConnection.password ?? undefined
@@ -1090,9 +1052,12 @@ export function planConnectionImport(
         sourceConnection.authType === "privateKey"
           ? sourceConnection.passphrase ?? undefined
           : undefined,
+      hasPassphrase: false,
       proxyId,
-      remark: sourceConnection.remark ?? undefined,
+      remark: sourceConnection.remark ?? "",
       tunnels: sourceConnection.tunnels.map((tunnel) => importTunnel(tunnel, options.idFactory, reservedIds)),
+      monitorEnabled: true,
+      sftpEnabled: true,
       parentId,
       order: targetOrder,
     });

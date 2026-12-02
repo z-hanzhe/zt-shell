@@ -59,6 +59,7 @@ function proxyDefaults(): ProxyConfig {
     host: "",
     port: 1080,
     username: "",
+    hasPassword: false,
   };
 }
 

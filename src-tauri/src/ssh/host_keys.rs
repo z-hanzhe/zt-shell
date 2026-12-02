@@ -38,9 +38,7 @@ struct HostKeyStoreInner {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct KnownHostsFile {
-    #[serde(default = "known_hosts_version")]
     version: u8,
-    #[serde(default)]
     hosts: Vec<KnownHostEntry>,
 }
 
@@ -151,11 +149,6 @@ impl HostKeyStore {
         }
         Ok(HostKeyVerification::ConfirmationRequired(challenge))
     }
-}
-
-/// 返回主机密钥文件的当前格式版本
-fn known_hosts_version() -> u8 {
-    KNOWN_HOSTS_VERSION
 }
 
 /// 统一主机比较形式，避免域名或 IPv6 字母大小写导致重复确认

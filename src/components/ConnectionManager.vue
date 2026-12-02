@@ -7,34 +7,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import Icon from "./Icon.vue";
 import AppDialog from "./AppDialog.vue";
 import ConnectionEditor from "./ConnectionEditor.vue";
-import {
-  credentialsGetConnectionPassphrase,
-  credentialsGetConnectionPassword,
-  credentialsMatchMany,
-  pickConnectionImportFile,
-  saveConnectionExportFile,
-} from "../api";
-import {
-  buildConnectionExport,
-  parseConnectionExport,
-  planConnectionImport,
-  serializeConnectionExport,
-  type ConnectionExportFileV1,
-  type ConnectionExportProxyV1,
-  type ConnectionExportScope,
-} from "../connectionTransfer";
+import { credentialsGetConnectionPassphrase, credentialsGetConnectionPassword } from "../api";
+import { exportConnectionFile, importConnectionFile } from "../connectionFiles";
+import type { ConnectionExportScope } from "../connectionTransfer";
+import { collectFolderSubtree, compareConnectionNames, indexSiblings, type ConnectionTreeItem } from "../connectionTree";
 import { useConnectionsStore } from "../stores/connections";
-import { useProxiesStore } from "../stores/proxies";
 import { useDialogDrag } from "../composables/useDialogDrag";
 import { useEscClose } from "../composables/useEscClose";
 import type {
   ConnectionConfig,
-  ConnectionExportCredentialSources,
-  ConnectionFolder,
+  ConnectionDraft,
   ConnectionSecretChanges,
-  ProxyConfig,
 } from "../types";
-import { genId } from "../utils";
 
 const emit = defineEmits<{
   (e: "connect", config: ConnectionConfig): void;
@@ -42,14 +26,13 @@ const emit = defineEmits<{
 }>();
 
 const store = useConnectionsStore();
-const proxiesStore = useProxiesStore();
 
 /** 搜索关键字 */
 const keyword = ref("");
 /** 当前选中项 id（文件夹与连接共用 id 空间） */
 const selectedId = ref("");
 /** 已展开的文件夹 id 集合 */
-const expandedFolders = ref<Set<string>>(new Set(store.expandedFolderIds));
+const expandedFolders = computed(() => new Set(store.expandedFolderIds));
 /** 编辑弹窗状态：undefined 关闭，null 新增，对象为编辑 */
 const editing = ref<ConnectionConfig | null | undefined>(undefined);
 /** 新建连接时预设的所属文件夹 id */
@@ -100,10 +83,12 @@ type PointerAction = {
 };
 let pointerAction: PointerAction | null = null;
 
-/** 扁平树行：文件夹或连接 */
-type FolderRow = { kind: "folder"; id: string; name: string; depth: number; parentId: string | null; folder: ConnectionFolder };
-type ConnRow = { kind: "conn"; id: string; name: string; depth: number; parentId: string | null; config: ConnectionConfig };
-type Row = FolderRow | ConnRow;
+/** 文件夹和连接共用排序信息，连接行额外携带用于显示和建连的配置。 */
+type ListItem = ConnectionTreeItem & { id: string } & (
+  | { kind: "folder" }
+  | { kind: "conn"; config: ConnectionConfig }
+);
+type Row = ListItem & { depth: number };
 type DropMode = "sort" | "move";
 type DropPosition = "before" | "after";
 type DropTarget =
@@ -141,66 +126,23 @@ const connMap = computed(() => {
   return map;
 });
 
-/** 按名称比较 */
-function compareName(a: string, b: string): number {
-  return a.localeCompare(b, "zh-Hans-CN", { numeric: true, sensitivity: "base" });
+/** 构建连接行，搜索结果与树形列表使用同一份连接信息。 */
+function connectionItem(config: ConnectionConfig): ListItem {
+  const { id, name, order, parentId } = config;
+  return { kind: "conn", id, name, order, parentId, config };
 }
 
-/** 读取行排序值 */
-function rowOrder(row: Row): number | undefined {
-  return row.kind === "folder" ? row.folder.order : row.config.order;
-}
-
-/** 行类型兜底排序：旧数据无 order 时保持文件夹在连接前 */
-function rowTypeRank(row: Row): number {
-  return row.kind === "folder" ? 0 : 1;
-}
-
-/** 递归收集某文件夹（含自身）的全部子孙文件夹 id */
-function descendantFolderIds(id: string): Set<string> {
-  const ids = new Set<string>([id]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const folder of store.folders) {
-      if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-        ids.add(folder.id);
-        changed = true;
-      }
-    }
-  }
-  return ids;
-}
-
-/** 比较同级显示顺序 */
-function compareRows(a: Row, b: Row): number {
-  const orderA = rowOrder(a);
-  const orderB = rowOrder(b);
-  if (orderA !== undefined || orderB !== undefined) {
-    const diff = (orderA ?? Number.MAX_SAFE_INTEGER) - (orderB ?? Number.MAX_SAFE_INTEGER);
-    if (diff !== 0) return diff;
-  }
-  const typeDiff = rowTypeRank(a) - rowTypeRank(b);
-  if (typeDiff !== 0) return typeDiff;
-  return compareName(a.name, b.name);
-}
-
-/** 构建指定父级下的同级行 */
-function siblingRows(parentId: string | null, depth: number): Row[] {
-  const folderRows = store.folders
-    .filter((folder) => folder.parentId === parentId)
-    .map<FolderRow>((folder) => ({ kind: "folder", id: folder.id, name: folder.name, depth, parentId, folder }));
-  const connRows = store.connections
-    .filter((conn) => (conn.parentId ?? null) === parentId)
-    .map<ConnRow>((conn) => ({ kind: "conn", id: conn.id, name: conn.name, depth, parentId, config: conn }));
-  return [...folderRows, ...connRows].sort(compareRows);
-}
+/** 展开、收起和同级拖拽共用按父级排列的列表。 */
+const childrenByParent = computed(() => indexSiblings<ListItem>([
+  ...store.folders.map((folder) => ({ ...folder, kind: "folder" as const })),
+  ...store.connections.map(connectionItem),
+]));
 
 /** 递归构建可见行，仅展开的文件夹向下展开 */
 function buildRows(parentId: string | null, depth: number, out: Row[]) {
-  for (const row of siblingRows(parentId, depth)) {
-    out.push(row);
-    if (row.kind === "folder" && expandedFolders.value.has(row.id)) buildRows(row.id, depth + 1, out);
+  for (const item of childrenByParent.value.get(parentId) ?? []) {
+    out.push({ ...item, depth });
+    if (item.kind === "folder" && expandedFolders.value.has(item.id)) buildRows(item.id, depth + 1, out);
   }
 }
 
@@ -209,14 +151,13 @@ const visibleRows = computed<Row[]>(() => {
   if (searching.value) {
     const kw = keyword.value.trim().toLowerCase();
     return store.connections
-      .filter(
-        (c) =>
-          c.name.toLowerCase().includes(kw) ||
-          c.host.toLowerCase().includes(kw) ||
-          c.username.toLowerCase().includes(kw)
+      .filter((c) =>
+        c.name.toLowerCase().includes(kw) ||
+        c.host.toLowerCase().includes(kw) ||
+        c.username.toLowerCase().includes(kw)
       )
-      .sort((a, b) => compareName(a.name, b.name))
-      .map<ConnRow>((conn) => ({ kind: "conn", id: conn.id, name: conn.name, depth: 0, parentId: conn.parentId ?? null, config: conn }));
+      .sort((a, b) => compareConnectionNames(a.name, b.name))
+      .map((config) => ({ ...connectionItem(config), depth: 0 }));
   }
   const rows: Row[] = [];
   buildRows(null, 0, rows);
@@ -394,7 +335,7 @@ async function onPointerUp() {
 function canMoveToParent(source: Row, targetParentId: string | null): boolean {
   if (source.parentId === targetParentId) return false;
   if (source.kind !== "folder" || targetParentId === null) return true;
-  return !descendantFolderIds(source.id).has(targetParentId);
+  return !collectFolderSubtree(source.id, store.folders).has(targetParentId);
 }
 
 /** 计算拖拽落点：同级边缘排序，文件夹中间移动，空白处移动到根目录 */
@@ -426,7 +367,7 @@ async function reorderByDrop(sourceId: string, targetId: string, position: DropP
   const source = rowMap.value.get(sourceId);
   const target = rowMap.value.get(targetId);
   if (!source || !target || source.parentId !== target.parentId) return;
-  const ids = siblingRows(source.parentId, source.depth).map((row) => row.id);
+  const ids = (childrenByParent.value.get(source.parentId) ?? []).map((item) => item.id);
   const withoutSource = ids.filter((id) => id !== sourceId);
   let targetIndex = withoutSource.indexOf(targetId);
   if (targetIndex < 0) return;
@@ -449,15 +390,19 @@ async function moveByDrop(sourceId: string, targetParentId: string | null) {
   scrollIntoView(sourceId);
 }
 
+/** 将文件夹展开状态交给连接 Store 保存。 */
+function saveExpandedFolders(ids: string[]) {
+  void store.setExpandedFolderIds(ids).catch((error: unknown) => {
+    console.warn("保存文件夹展开状态失败", error);
+  });
+}
+
 /** 更新并持久化一个文件夹的展开状态 */
 function setFolderExpanded(id: string, expanded: boolean) {
   const next = new Set(expandedFolders.value);
   if (expanded) next.add(id);
   else next.delete(id);
-  expandedFolders.value = next;
-  void store.setExpandedFolderIds([...next]).catch((error: unknown) => {
-    console.warn("保存文件夹展开状态失败", error);
-  });
+  saveExpandedFolders([...next]);
 }
 
 /** 展开或收起文件夹 */
@@ -467,71 +412,12 @@ function toggleFolder(id: string) {
 
 /** 展开全部文件夹 */
 function expandAllFolders() {
-  const next = new Set(store.folders.map((folder) => folder.id));
-  expandedFolders.value = next;
-  void store.setExpandedFolderIds([...next]).catch((error: unknown) => {
-    console.warn("保存文件夹展开状态失败", error);
-  });
+  saveExpandedFolders(store.folders.map((folder) => folder.id));
 }
 
 /** 收起全部文件夹 */
 function collapseAllFolders() {
-  expandedFolders.value = new Set();
-  void store.setExpandedFolderIds([]).catch((error: unknown) => {
-    console.warn("保存文件夹展开状态失败", error);
-  });
-}
-
-/** 判断导入代理与本地代理除密码外的有效配置是否一致 */
-function proxyConfigWithoutPasswordMatches(
-  imported: ConnectionExportProxyV1,
-  existing: ProxyConfig
-): boolean {
-  return imported.proxyType === existing.proxyType
-    && imported.host.trim().toLowerCase() === existing.host.trim().toLowerCase()
-    && imported.port === existing.port
-    && (imported.username?.trim() ?? "") === (existing.username?.trim() ?? "");
-}
-
-/** 通过 Rust 比较系统凭据，为含密码的导入代理查找可复用本地代理 */
-async function findMatchedProxyIds(
-  file: ConnectionExportFileV1
-): Promise<Map<string, string>> {
-  const comparisons: Array<{ exportRef: string; sourceId: string; value: string }> = [];
-  for (const imported of file.proxies) {
-    if (
-      (imported.proxyType !== "socks5" && imported.proxyType !== "http")
-      || !imported.password
-    ) continue;
-    for (const existing of proxiesStore.proxies) {
-      if (!existing.hasPassword || !proxyConfigWithoutPasswordMatches(imported, existing)) continue;
-      comparisons.push({ exportRef: imported.ref, sourceId: existing.id, value: imported.password });
-    }
-  }
-  if (comparisons.length === 0) return new Map();
-
-  const results = await credentialsMatchMany(
-    comparisons.map((item) => ({ kind: "proxyPassword", id: item.sourceId, value: item.value }))
-  );
-  const matched = new Map<string, string>();
-  comparisons.forEach((item, index) => {
-    if (results[index] && !matched.has(item.exportRef)) matched.set(item.exportRef, item.sourceId);
-  });
-  return matched;
-}
-
-/** 生成不含路径分隔符的连接导出默认文件名 */
-function defaultExportFileName(scope: ConnectionExportScope): string {
-  const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  if (scope.kind === "all") return `ztshell-connections-${date}.json`;
-  const sourceName = scope.kind === "connection"
-    ? connMap.value.get(scope.id)?.name
-    : store.folders.find((folder) => folder.id === scope.id)?.name;
-  const safeName = (sourceName ?? scope.kind)
-    .replace(/[\\/:*?"<>|]/g, "_")
-    .replace(/[. ]+$/g, "")
-    .slice(0, 48) || scope.kind;
-  return `ztshell-${safeName}-${date}.json`;
+  saveExpandedFolders([]);
 }
 
 /** 导出指定范围，并由 Rust 在写文件前从系统凭据库注入明文凭据 */
@@ -547,30 +433,11 @@ async function exportConnections(scope: ConnectionExportScope) {
 
   transferBusy.value = true;
   try {
-    const file = buildConnectionExport(scope, {
-      connections: store.connections,
-      folders: store.folders,
-      proxies: proxiesStore.proxies,
-    });
-    const credentialSources: ConnectionExportCredentialSources = {
-      connections: file.connections.map((connection) => ({
-        exportRef: connection.ref,
-        sourceId: connection.ref,
-      })),
-      proxies: file.proxies.map((proxy) => ({
-        exportRef: proxy.ref,
-        sourceId: proxy.ref,
-      })),
-    };
-    const saved = await saveConnectionExportFile(
-      serializeConnectionExport(file),
-      defaultExportFileName(scope),
-      credentialSources
-    );
+    const saved = await exportConnectionFile(scope);
     if (saved) {
       await showInfo(
         "导出完成",
-        `已导出 ${file.connections.length} 个连接、${file.folders.length} 个文件夹和 ${file.proxies.length} 个使用中的代理。`
+        `已导出 ${saved.connectionCount} 个连接、${saved.folderCount} 个文件夹和 ${saved.proxyCount} 个使用中的代理。`
       );
     }
   } catch (error) {
@@ -596,47 +463,22 @@ async function onImportConnections() {
   if (transferBusy.value) return;
   transferBusy.value = true;
   try {
-    const content = await pickConnectionImportFile();
-    if (content === null) return;
-    const file = parseConnectionExport(content);
-    const matchedProxyIds = await findMatchedProxyIds(file);
-    const plan = planConnectionImport(
-      file,
-      {
-        connections: store.connections,
-        folders: store.folders,
-        proxies: proxiesStore.proxies,
-      },
-      { idFactory: genId, matchedProxyIds }
-    );
-
-    const importedProxyIds = await proxiesStore.importBatch(plan.proxies);
-    try {
-      await store.importBatch(plan.connections, plan.folders, plan.rootOrderIds);
-    } catch (error) {
-      try {
-        await proxiesStore.rollbackImported(importedProxyIds);
-      } catch (rollbackError) {
-        throw new Error(
-          `导入连接失败：${String(error)}；撤销新增代理失败：${String(rollbackError)}`
-        );
-      }
-      throw error;
-    }
+    const summary = await importConnectionFile();
+    if (!summary) return;
 
     const details = [
-      `已导入 ${plan.summary.connectionCount} 个连接和 ${plan.summary.folderCount} 个文件夹。`,
-      `新增代理 ${plan.summary.addedProxyCount} 个，复用已有代理 ${plan.summary.reusedProxyCount} 个。`,
+      `已导入 ${summary.connectionCount} 个连接和 ${summary.folderCount} 个文件夹。`,
+      `新增代理 ${summary.addedProxyCount} 个，复用已有代理 ${summary.reusedProxyCount} 个。`,
     ];
-    if (plan.summary.renamedConnectionCount > 0) {
-      details.push(`${plan.summary.renamedConnectionCount} 个同名连接已自动追加序号。`);
+    if (summary.renamedConnectionCount > 0) {
+      details.push(`${summary.renamedConnectionCount} 个同名连接已自动追加序号。`);
     }
-    if (plan.summary.reusedFolderCount > 0) {
-      details.push(`${plan.summary.reusedFolderCount} 个同名文件夹已复用。`);
+    if (summary.reusedFolderCount > 0) {
+      details.push(`${summary.reusedFolderCount} 个同名文件夹已复用。`);
     }
-    if (plan.summary.privateKeyConnectionCount > 0) {
+    if (summary.privateKeyConnectionCount > 0) {
       details.push(
-        `${plan.summary.privateKeyConnectionCount} 个私钥连接仅导入了私钥路径，请确认当前设备上的私钥文件可用。`
+        `${summary.privateKeyConnectionCount} 个私钥连接仅导入了私钥路径，请确认当前设备上的私钥文件可用。`
       );
     }
     await showInfo("导入完成", details.join("\n"));
@@ -701,7 +543,7 @@ function onEditorCancel() {
 }
 
 /** 保存编辑结果：新建连接落入预设文件夹 */
-async function onSave(config: ConnectionConfig, secretChanges: ConnectionSecretChanges) {
+async function onSave(config: ConnectionDraft, secretChanges: ConnectionSecretChanges) {
   if (savingConnection.value) return;
   savingConnection.value = true;
   try {
@@ -719,7 +561,7 @@ async function onSave(config: ConnectionConfig, secretChanges: ConnectionSecretC
 async function onNewFolder(parentId: string | null) {
   const name = await showPrompt("新建文件夹", "请输入文件夹名称", "文件夹名称", "");
   if (!name?.trim()) return;
-  const id = await store.upsertFolder({ id: "", name: name.trim(), parentId } as ConnectionFolder);
+  const id = await store.upsertFolder({ id: "", name: name.trim(), parentId });
   // 新建后展开其父文件夹以便可见
   if (parentId) setFolderExpanded(parentId, true);
   selectSingle(id);
@@ -764,13 +606,7 @@ async function onDelete() {
   const confirmed = await showConfirm("删除确认", message, "删除", true);
   if (!confirmed) return;
   try {
-    if (folder) {
-      const removedFolderIds = descendantFolderIds(folder.id);
-      await store.removeFolderRecursive(folder.id);
-      expandedFolders.value = new Set(
-        [...expandedFolders.value].filter((folderId) => !removedFolderIds.has(folderId))
-      );
-    }
+    if (folder) await store.removeFolderRecursive(folder.id);
     else if (conn) await store.remove(conn.id);
     clearSelection();
   } catch (error) {

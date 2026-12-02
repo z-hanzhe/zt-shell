@@ -1,19 +1,10 @@
 // @ts-nocheck
 
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import "../scripts/test/register-ts-imports.mjs";
 import test from "node:test";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
-// 测试直接执行生产模块，为项目使用的无扩展名相对导入补齐 TypeScript 扩展名。
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier)) {
-      return nextResolve(`${specifier}.ts`, context);
-    }
-    return nextResolve(specifier, context);
-  },
-});
 globalThis.window = {
   crypto: globalThis.crypto,
   setTimeout: (callback, delay) => setTimeout(callback, delay === 8000 ? 300 : delay),

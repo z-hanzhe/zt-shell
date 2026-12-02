@@ -72,6 +72,35 @@ const STORE_FILE = "settings.json";
 const STORE_KEY = "settings";
 const TRANSFER_PATH_COLUMNS_KEY = "transferPathColumns";
 
+/** 校验并规范化当前版本的应用设置 */
+function readCurrentSettings(value: AppSettings): AppSettings {
+  if (
+    typeof value.uiScale !== "number" ||
+    typeof value.fontSize !== "number" ||
+    typeof value.editorFontSize !== "number" ||
+    typeof value.fontFamily !== "string" ||
+    typeof value.cursorBlink !== "boolean" ||
+    typeof value.downloadPath !== "string" ||
+    typeof value.monitorInterval !== "number"
+  ) {
+    throw new Error("应用设置格式不正确");
+  }
+  return {
+    ...value,
+    uiScale: normalizeUiScale(value.uiScale),
+    editorFontSize: normalizeEditorFontSize(value.editorFontSize),
+    downloadPath: value.downloadPath.trim(),
+  };
+}
+
+/** 校验当前版本的传输面板列设置 */
+function readCurrentTransferPathColumns(value: TransferPathColumns): TransferPathColumns {
+  if (typeof value.localPath !== "boolean" || typeof value.remotePath !== "boolean") {
+    throw new Error("传输面板列设置格式不正确");
+  }
+  return value;
+}
+
 export const useSettingsStore = defineStore("settings", () => {
   /** 当前设置 */
   const settings = ref<AppSettings>(defaults());
@@ -87,24 +116,12 @@ export const useSettingsStore = defineStore("settings", () => {
     const defaultSettings = await createDefaultAppSettings();
     settings.value = defaultSettings;
     store = await load(STORE_FILE, { defaults: {}, autoSave: true });
-    const savedPathColumns = await store.get<Partial<TransferPathColumns>>(TRANSFER_PATH_COLUMNS_KEY);
-    transferPathColumns.value = {
-      localPath: savedPathColumns?.localPath !== false,
-      remotePath: savedPathColumns?.remotePath !== false,
-    };
-    const saved = await store.get<Partial<AppSettings>>(STORE_KEY);
-    if (saved) {
-      const merged = { ...defaultSettings, ...saved };
-      settings.value = {
-        ...merged,
-        uiScale: normalizeUiScale(merged.uiScale),
-        editorFontSize: normalizeEditorFontSize(merged.editorFontSize),
-        downloadPath:
-          typeof merged.downloadPath === "string" && merged.downloadPath.trim()
-            ? merged.downloadPath.trim()
-            : defaultSettings.downloadPath,
-      };
-    }
+    const savedPathColumns = await store.get<TransferPathColumns>(TRANSFER_PATH_COLUMNS_KEY);
+    transferPathColumns.value = savedPathColumns
+      ? readCurrentTransferPathColumns(savedPathColumns)
+      : { localPath: true, remotePath: true };
+    const saved = await store.get<AppSettings>(STORE_KEY);
+    if (saved) settings.value = readCurrentSettings(saved);
   }
 
   /** 更新并持久化设置 */

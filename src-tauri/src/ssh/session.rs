@@ -710,7 +710,6 @@ mod tests {
 
     use russh::keys::decode_secret_key;
     use russh::server::{self, Auth};
-    use serde_json::{from_value, to_value};
     use tokio::net::TcpListener;
     use uuid::Uuid;
 
@@ -784,28 +783,11 @@ e+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx
             passphrase: None,
             has_passphrase: false,
             proxy: None,
-            remark: None,
+            remark: String::new(),
             tunnels: Vec::new(),
             monitor_enabled: true,
             sftp_enabled: true,
         }
-    }
-
-    /// 功能开关缺失时兼容旧连接，显式关闭时保留关闭状态
-    #[test]
-    fn connection_feature_defaults() {
-        let mut value = to_value(test_connection(22)).expect("连接应可序列化");
-        let object = value.as_object_mut().expect("连接配置应为对象");
-        object.remove("monitorEnabled");
-        object.remove("sftpEnabled");
-        let legacy: ConnectionConfig = from_value(value.clone()).expect("旧配置应可加载");
-        assert!(legacy.monitor_enabled);
-        assert!(legacy.sftp_enabled);
-        value["monitorEnabled"] = false.into();
-        value["sftpEnabled"] = false.into();
-        let disabled: ConnectionConfig = from_value(value).expect("关闭功能的配置应可加载");
-        assert!(!disabled.monitor_enabled);
-        assert!(!disabled.sftp_enabled);
     }
 
     /// 关闭功能后 SSH 认证仍成功，但所有监控及普通、提权 SFTP 入口均被拒绝
