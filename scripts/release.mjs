@@ -21,6 +21,23 @@ export const TARGETS = {
   ] },
 };
 
+/** 核对每个已发布版本都有迁移登记，允许正式版本号之间存在间隔。 */
+function validatePersistenceReleases(root, current) {
+  const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+  const compare = new Intl.Collator("en", { numeric: true }).compare;
+  const steps = JSON.parse(readFileSync(join(root, "src-tauri/src/persistence/releases.json"), "utf8"));
+  const published = readdirSync(join(root, "release-notes"))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => name.slice(0, -3))
+    .filter((version) => stable.test(version) && compare(version, "1.0.0") >= 0 && compare(version, current) <= 0)
+    .sort(compare);
+  if (!Array.isArray(steps) || steps.length !== published.length ||
+      steps[0]?.version !== "1.0.0" || steps[0].migration !== "legacyV0" || steps.at(-1)?.version !== current ||
+      steps.some((step, index) => step.version !== published[index] || !step.migration || (index > 0 && step.migration === "legacyV0"))) {
+    throw new Error("持久化迁移登记必须按正式发布顺序覆盖从 1.0.0 到当前软件版本的每一步");
+  }
+}
+
 /** 读取并校验本次版本、标签、更新公钥和随代码维护的说明。 */
 export function readRelease(root, tag) {
   const readJson = (file) => JSON.parse(readFileSync(join(root, file), "utf8"));
@@ -37,6 +54,7 @@ export function readRelease(root, tag) {
   const notes = readFileSync(notesPath, "utf8").trim();
   if (!notes || !notes.split("\n").some((line) => line.trim() && !line.startsWith("#"))) throw new Error("当前版本缺少有效的更新说明");
   if (config.bundle.createUpdaterArtifacts !== true || !config.plugins?.updater?.pubkey) throw new Error("未启用签名更新产物或未配置公钥");
+  validatePersistenceReleases(root, pkg.version);
   return { version: pkg.version, notes, notesPath, pubkey: config.plugins.updater.pubkey };
 }
 

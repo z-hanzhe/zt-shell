@@ -22,9 +22,10 @@ function setup(saved = new Map(), handler = () => undefined, secrets = new Map()
     if (custom !== undefined) return custom;
     if (command === "updater_environment") return { version: "0.2.7", canInstall: true };
     if (command === "updater_check") return remote.value;
-    if (command === "plugin:store|load") return 1;
-    if (command === "plugin:store|get") return [saved.get(args.key), saved.has(args.key)];
-    if (command === "plugin:store|set") saved.set(args.key, structuredClone(args.value));
+    if (command === "persistence_load") return Object.fromEntries(saved);
+    if (command === "persistence_save") {
+      for (const [key, value] of Object.entries(args.changes)) saved.set(key, structuredClone(value));
+    }
     if (command === "credentials_set_many") {
       for (const change of args.changes) secrets.set(change.id, change.value);
     }
@@ -120,12 +121,12 @@ test("修改自动检查开关不会丢失检查结果或已下载的更新包",
 
 test("自动检查设置保存失败时恢复原值", async () => {
   const { store, saved } = setup(new Map(), (command) =>
-    command === "plugin:store|save" ? Promise.reject(new Error("磁盘不可写")) : undefined
+    command === "persistence_save" ? Promise.reject(new Error("磁盘不可写")) : undefined
   );
   await store.init();
   await assert.rejects(store.savePreferences({ ...store.preferences, autoCheck: false }), /磁盘不可写/);
   assert.equal(store.preferences.autoCheck, true);
-  assert.equal(saved.get("preferences").autoCheck, true);
+  assert.equal(saved.has("preferences"), false);
   assert.equal(store.downloadReady, true);
 });
 
@@ -340,7 +341,7 @@ test("签名校验失败不能进入安装状态，安装失败仍可重试", as
 });
 
 test("跳过记录保存失败不撤去红点", async () => {
-  const { store } = setup(new Map(), (command) => command === "plugin:store|save" ? Promise.reject(new Error("磁盘不可写")) : undefined);
+  const { store } = setup(new Map(), (command) => command === "persistence_save" ? Promise.reject(new Error("磁盘不可写")) : undefined);
   await store.init();
   await store.skip();
   assert.equal(store.hasUpdate, true);
@@ -374,7 +375,7 @@ test("代理密码只写入凭据库，重新启动检查只传密码引用", as
 test("密码替换失败保留旧凭据和旧偏好，清除成功后删除凭据", async () => {
   let fail = false;
   const { store, saved, secrets } = setup(new Map(), (command) => {
-    if (command === "plugin:store|save" && fail) return Promise.reject(new Error("磁盘不可写"));
+    if (command === "persistence_save" && fail) return Promise.reject(new Error("磁盘不可写"));
   });
   await store.init();
   await store.savePreferences({ ...store.preferences, proxyUsername: "用户" }, { mode: "set", value: "原密码" });

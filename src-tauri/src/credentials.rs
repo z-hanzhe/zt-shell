@@ -1,25 +1,21 @@
-//! 系统凭据库访问边界：保存连接密码、私钥口令和代理密码
+//! 应用凭据的业务边界：沿用稳定标识，从应用自己的加密文件读取与保存密码。
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
-use keyring::{Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
 use tokio::task;
 
+use crate::persistence::Vault;
 use crate::ssh::types::{AuthType, ConnectionConfig};
 
-/// 系统凭据库中的服务名称，与应用标识保持一致
-const CREDENTIAL_SERVICE: &str = "site.hanzhe.zt-shell";
-
-/// 系统凭据库管理器
-#[derive(Default)]
+/// 启动迁移完成后才注册，所有凭据读改写在阻塞线程中串行执行。
 pub struct CredentialManager {
-    /// 串行化原生凭据操作，规避部分平台对同一凭据并发访问的顺序不确定性
-    access: Arc<Mutex<()>>,
+    vault: Arc<Mutex<Vault>>,
 }
 
-/// 系统凭据类别
+/// 本地凭据类别
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum CredentialKind {
@@ -51,7 +47,7 @@ impl CredentialKind {
     }
 }
 
-/// 系统凭据定位键
+/// 本地凭据定位键
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialKey {
@@ -61,7 +57,7 @@ pub struct CredentialKey {
     pub id: String,
 }
 
-/// 待写入系统凭据库的凭据
+/// 待写入本地密码库的凭据
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialWrite {
@@ -85,7 +81,7 @@ pub struct CredentialMatch {
     pub value: String,
 }
 
-/// 系统凭据复制参数
+/// 本地凭据复制参数
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialCopy {
@@ -97,38 +93,18 @@ pub struct CredentialCopy {
     pub target_id: String,
 }
 
-/// 校验并生成系统凭据账户名
-fn credential_account(kind: CredentialKind, id: &str) -> Result<String> {
+/// 校验并生成本地凭据账户名
+pub(crate) fn credential_account(kind: CredentialKind, id: &str) -> Result<String> {
     if id.trim().is_empty() {
         return Err(anyhow!("{}标识不能为空", kind.display_name()));
     }
     Ok(format!("v1:{}:{}", kind.account_prefix(), id))
 }
 
-/// 创建一项系统凭据句柄
-fn credential_entry(key: &CredentialKey) -> Result<Entry> {
+/// 按类别和记录标识读取一项必需凭据。
+fn required(entries: &BTreeMap<String, String>, key: &CredentialKey) -> Result<String> {
     let account = credential_account(key.kind, &key.id)?;
-    Entry::new(CREDENTIAL_SERVICE, &account)
-        .map_err(|error| anyhow!("初始化{}存储失败：{}", key.kind.display_name(), error))
-}
-
-/// 同步读取一项凭据，不存在时返回空
-fn read_credential(key: &CredentialKey) -> Result<Option<String>> {
-    let entry = credential_entry(key)?;
-    match entry.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(KeyringError::NoEntry) => Ok(None),
-        Err(error) => Err(anyhow!(
-            "读取系统凭据库中的{}失败：{}",
-            key.kind.display_name(),
-            error
-        )),
-    }
-}
-
-/// 同步读取一项必需凭据
-fn read_required_credential(key: &CredentialKey) -> Result<String> {
-    read_credential(key)?.ok_or_else(|| {
+    entries.get(&account).cloned().ok_or_else(|| {
         anyhow!(
             "未找到已保存的{}，请重新填写并保存",
             key.kind.display_name()
@@ -136,138 +112,123 @@ fn read_required_credential(key: &CredentialKey) -> Result<String> {
     })
 }
 
-/// 同步写入一项凭据
-fn write_credential(change: CredentialWrite) -> Result<()> {
-    let key = CredentialKey {
-        kind: change.kind,
-        id: change.id,
-    };
-    credential_entry(&key)?
-        .set_password(&change.value)
-        .map_err(|error| anyhow!("保存{}失败：{}", key.kind.display_name(), error))
-}
-
-/// 同步删除一项凭据，不存在时按幂等成功处理
-fn delete_credential(key: &CredentialKey) -> Result<()> {
-    let entry = credential_entry(key)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-        Err(error) => Err(anyhow!("删除{}失败：{}", key.kind.display_name(), error)),
-    }
-}
-
 impl CredentialManager {
-    /// 在阻塞线程中串行执行系统凭据操作
-    async fn run_blocking<T, F>(&self, operation_name: &'static str, operation: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce() -> Result<T> + Send + 'static,
-    {
-        let access = Arc::clone(&self.access);
+    /// 绑定已完成迁移的本地密码库。
+    pub(crate) fn new(vault: Vault) -> Self {
+        Self {
+            vault: Arc::new(Mutex::new(vault)),
+        }
+    }
+
+    /// 在同一快照中完成一批操作；整批成功才提交，加密文件在读取失败时保留原样。
+    async fn access<T: Send + 'static>(
+        &self,
+        write: bool,
+        operation: impl FnOnce(&mut BTreeMap<String, String>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let vault = Arc::clone(&self.vault);
         task::spawn_blocking(move || {
-            let _guard = access
+            let vault = vault
                 .lock()
-                .map_err(|_| anyhow!("系统凭据库访问状态异常，请重启应用后重试"))?;
-            operation()
+                .map_err(|_| anyhow!("本地密码库访问状态异常，请重启应用后重试"))?;
+            let mut data = vault.read()?;
+            let result = operation(&mut data.entries)?;
+            if write {
+                vault.save(&data)?;
+            }
+            Ok(result)
         })
         .await
-        .map_err(|error| anyhow!("{}任务执行失败：{}", operation_name, error))?
+        .map_err(|_| anyhow!("本地凭据任务中断"))?
     }
 
-    /// 批量写入系统凭据
+    /// 批量保存密码。
     pub async fn set_many(&self, changes: Vec<CredentialWrite>) -> Result<()> {
-        self.run_blocking("写入系统凭据", move || {
+        self.access(true, move |entries| {
             for change in changes {
-                write_credential(change)?;
+                entries.insert(credential_account(change.kind, &change.id)?, change.value);
             }
             Ok(())
         })
         .await
     }
 
-    /// 批量检查系统凭据是否存在，结果顺序与输入一致
-    pub async fn check_many(&self, keys: Vec<CredentialKey>) -> Result<Vec<bool>> {
-        self.run_blocking("检查系统凭据", move || {
-            keys.iter()
-                .map(|key| read_credential(key).map(|value| value.is_some()))
+    /// 比较代理密码用于导入去重，保留比较接口的类别限制。
+    pub async fn match_many(&self, changes: Vec<CredentialMatch>) -> Result<Vec<bool>> {
+        if changes
+            .iter()
+            .any(|c| c.kind != CredentialKind::ProxyPassword)
+        {
+            return Err(anyhow!("本地凭据比较仅支持代理密码"));
+        }
+        self.access(false, move |entries| {
+            changes
+                .iter()
+                .map(|c| Ok(entries.get(&credential_account(c.kind, &c.id)?) == Some(&c.value)))
                 .collect()
         })
         .await
     }
 
-    /// 批量比较代理密码，结果顺序与输入一致且不返回已存明文
-    pub async fn match_many(&self, changes: Vec<CredentialMatch>) -> Result<Vec<bool>> {
-        if changes
-            .iter()
-            .any(|change| change.kind != CredentialKind::ProxyPassword)
-        {
-            return Err(anyhow!("系统凭据比较仅支持代理密码"));
+    /// 批量删除密码，已删除的记录可安全重试。
+    pub async fn delete_many(&self, keys: Vec<CredentialKey>) -> Result<()> {
+        self.access(true, move |entries| {
+            for key in keys {
+                entries.remove(&credential_account(key.kind, &key.id)?);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// 复制已保存连接时，密码和私钥口令使用新连接的标识。
+    pub async fn copy_many(&self, changes: Vec<CredentialCopy>) -> Result<()> {
+        self.access(true, move |entries| {
+            for change in changes {
+                let source = CredentialKey {
+                    kind: change.kind,
+                    id: change.source_id,
+                };
+                let value = required(entries, &source)?;
+                entries.insert(credential_account(change.kind, &change.target_id)?, value);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// 从同一磁盘快照读取导出所需的凭据。
+    pub async fn get_many(&self, keys: Vec<CredentialKey>) -> Result<Vec<Option<String>>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
         }
-        self.run_blocking("比较系统凭据", move || {
-            changes
-                .into_iter()
-                .map(|change| {
-                    let key = CredentialKey {
-                        kind: change.kind,
-                        id: change.id,
-                    };
-                    let stored = read_credential(&key)?;
-                    Ok(stored.as_deref() == Some(change.value.as_str()))
+        self.access(false, move |entries| {
+            keys.iter()
+                .map(|key| {
+                    Ok(entries
+                        .get(&credential_account(key.kind, &key.id)?)
+                        .cloned())
                 })
                 .collect()
         })
         .await
     }
 
-    /// 批量删除系统凭据
-    pub async fn delete_many(&self, keys: Vec<CredentialKey>) -> Result<()> {
-        self.run_blocking("删除系统凭据", move || {
-            for key in &keys {
-                delete_credential(key)?;
-            }
-            Ok(())
-        })
-        .await
-    }
-
-    /// 批量复制系统凭据，来源不存在时返回明确错误
-    pub async fn copy_many(&self, changes: Vec<CredentialCopy>) -> Result<()> {
-        self.run_blocking("复制系统凭据", move || {
-            for change in changes {
-                let source = CredentialKey {
-                    kind: change.kind,
-                    id: change.source_id,
-                };
-                let value = read_required_credential(&source)?;
-                write_credential(CredentialWrite {
-                    kind: change.kind,
-                    id: change.target_id,
-                    value,
-                })?;
-            }
-            Ok(())
-        })
-        .await
-    }
-
-    /// 读取一项可选凭据
+    /// 读取编辑器或更新代理所需的一项可选凭据。
     pub async fn get_optional(&self, kind: CredentialKind, id: &str) -> Result<Option<String>> {
-        let key = CredentialKey {
-            kind,
-            id: id.to_owned(),
-        };
-        self.run_blocking("读取系统凭据", move || read_credential(&key))
+        let account = credential_account(kind, id)?;
+        self.access(false, move |entries| Ok(entries.get(&account).cloned()))
             .await
     }
 
-    /// 按保存记录标识向 SSH 建连配置注入系统凭据
+    /// 按保存记录标识向 SSH 建连配置注入本地凭据
     pub async fn inject_connection_credentials(
         &self,
         config: &mut ConnectionConfig,
         saved_connection_id: String,
         saved_proxy_id: Option<String>,
     ) -> Result<()> {
-        // 无条件丢弃渲染层传入的秘密，只允许使用系统凭据库中的值。
+        // 无条件丢弃渲染层传入的秘密，只允许使用本地密码库中的值。
         config.password = None;
         config.passphrase = None;
         if let Some(proxy) = config.proxy.as_mut() {
@@ -275,7 +236,9 @@ impl CredentialManager {
         }
 
         let connection_kind = match config.auth_type {
-            AuthType::Password => Some(CredentialKind::ConnectionPassword),
+            AuthType::Password if config.has_password => Some(CredentialKind::ConnectionPassword),
+            // 没有关联密码的记录不能使用凭据库中同标识的孤立条目。
+            AuthType::Password => return Err(anyhow!("未找到已保存的连接密码，请重新填写并保存")),
             AuthType::PrivateKey if config.has_passphrase => {
                 Some(CredentialKind::ConnectionPassphrase)
             }
@@ -303,15 +266,19 @@ impl CredentialManager {
             _ => None,
         };
 
+        // 无口令私钥或无需认证的代理可以直接握手。
+        if connection_key.is_none() && proxy_key.is_none() {
+            return Ok(());
+        }
         let (connection_secret, proxy_secret) = self
-            .run_blocking("读取建连凭据", move || {
+            .access(false, move |entries| {
                 let connection_secret = connection_key
                     .as_ref()
-                    .map(read_required_credential)
+                    .map(|key| required(entries, key))
                     .transpose()?;
                 let proxy_secret = proxy_key
                     .as_ref()
-                    .map(read_required_credential)
+                    .map(|key| required(entries, key))
                     .transpose()?;
                 Ok((connection_secret, proxy_secret))
             })
@@ -332,6 +299,7 @@ impl CredentialManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// 凭据类别必须使用约定的 camelCase 值跨端传输
     #[test]
@@ -363,7 +331,7 @@ mod tests {
         assert_eq!(password, "v1:connection-password:same-id");
     }
 
-    /// 空白标识不得进入系统凭据库
+    /// 空白标识不得进入本地密码库
     #[test]
     fn rejects_blank_credential_id() {
         let error = credential_account(CredentialKind::ProxyPassword, "  ").unwrap_err();
@@ -384,7 +352,7 @@ mod tests {
     /// 比较接口不得成为连接密码或私钥口令的通用验证入口
     #[tokio::test]
     async fn rejects_non_proxy_credential_matches() {
-        let error = CredentialManager::default()
+        let error = CredentialManager::new(Vault::new(Path::new("测试目录"), "1.0.0"))
             .match_many(vec![CredentialMatch {
                 kind: CredentialKind::ConnectionPassword,
                 id: "connection-id".to_string(),
@@ -392,6 +360,6 @@ mod tests {
             }])
             .await
             .unwrap_err();
-        assert_eq!(error.to_string(), "系统凭据比较仅支持代理密码");
+        assert_eq!(error.to_string(), "本地凭据比较仅支持代理密码");
     }
 }

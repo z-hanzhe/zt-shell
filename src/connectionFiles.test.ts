@@ -27,22 +27,20 @@ async function setup({ content = connectionFile(), failConnectionSave = false, a
   setActivePinia(createPinia());
   globalThis.window = { crypto: globalThis.crypto };
   const existing = { id: "已有代理", name: "已有代理", proxyType: "socks5", host: "A.INVALID", port: 1080, username: "tester", hasPassword: true };
-  const stores = new Map([[1, new Map()], [2, new Map([["proxies", [existing]]])]]);
+  const stores = { connections: { connections: [], folders: [], expandedFolderIds: [] }, proxies: { proxies: [existing] } };
   const credentials = new Map([[existing.id, "测试代理密码"]]);
   const calls = [];
   mockIPC((command, args) => {
     calls.push({ command, args });
     switch (command) {
-      case "plugin:store|load": return args.path === "connections.json" ? 1 : 2;
-      case "plugin:store|get": return [stores.get(args.rid).get(args.key), stores.get(args.rid).has(args.key)];
-      case "plugin:store|set": stores.get(args.rid).set(args.key, args.value); return;
-      case "plugin:store|save":
-        if (failConnectionSave && args.rid === 1) {
+      case "persistence_load": return structuredClone(stores[args.document]);
+      case "persistence_save":
+        if (failConnectionSave && args.document === "connections") {
           failConnectionSave = false;
           throw new Error("模拟连接保存失败");
         }
+        Object.assign(stores[args.document], structuredClone(args.changes));
         return;
-      case "credentials_check_many": return args.keys.map(({ id }) => credentials.has(id));
       case "credentials_match_many": return args.changes.map(({ id, value }) => credentials.get(id) === value);
       case "credentials_set_many":
         for (const { id, value } of args.changes) credentials.set(id, value);
@@ -105,8 +103,8 @@ test("连接保存失败只撤销本批新增代理，再次导入仍可成功",
   await assert.rejects(importConnectionFile(), /模拟连接保存失败/);
   assert.deepEqual(connections.connections, []);
   assert.deepEqual(proxies.proxies, [existing]);
-  assert.deepEqual(stores.get(1).get("connections"), []);
-  assert.deepEqual(stores.get(2).get("proxies"), [existing]);
+  assert.deepEqual(stores.connections.connections, []);
+  assert.deepEqual(stores.proxies.proxies, [existing]);
   assert.deepEqual([...credentials], [[existing.id, "测试代理密码"]]);
   assert.equal((await importConnectionFile()).connectionCount, 2);
 });

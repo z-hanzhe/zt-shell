@@ -1,12 +1,12 @@
 /**
- * 连接配置 store：管理已保存的连接与分组文件夹，并通过 tauri-plugin-store 持久化到本地
+ * 连接配置 store：管理已保存的连接与分组文件夹，并通过原生持久化层保存到本地
  */
 
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { load, type Store } from "@tauri-apps/plugin-store";
 import {
-  credentialsCheckMany,
+  loadLocalData,
+  saveLocalData,
   credentialsCopyMany,
   credentialsDeleteMany,
   credentialsSetMany,
@@ -24,12 +24,6 @@ import type {
 import { collectFolderSubtree } from "../connectionTree";
 import { genId } from "../utils";
 
-/** 持久化文件名与键名 */
-const STORE_FILE = "connections.json";
-const STORE_KEY = "connections";
-const FOLDER_KEY = "folders";
-const EXPANDED_FOLDERS_KEY = "expandedFolderIds";
-
 export const useConnectionsStore = defineStore("connections", () => {
   /** 已保存的连接列表 */
   const connections = ref<ConnectionConfig[]>([]);
@@ -38,78 +32,33 @@ export const useConnectionsStore = defineStore("connections", () => {
   /** 连接管理器中已展开的文件夹标识 */
   const expandedFolderIds = ref<string[]>([]);
 
-  let store: Store | null = null;
+  let initialized = false;
   /** 串行持久化队列，单次失败会被队列吸收但仍返回给原调用方 */
   let persistQueue: Promise<void> = Promise.resolve();
 
-  /** 校验当前版本的连接与文件夹数据 */
-  function validateCurrentData(
-    savedConnections: ConnectionConfig[],
-    savedFolders: ConnectionFolder[]
-  ): void {
-    for (const connection of savedConnections) {
-      if (
-        typeof connection.hasPassword !== "boolean" ||
-        typeof connection.hasPassphrase !== "boolean" ||
-        (typeof connection.proxyId !== "string" && connection.proxyId !== null) ||
-        typeof connection.remark !== "string" ||
-        !Array.isArray(connection.tunnels) ||
-        typeof connection.monitorEnabled !== "boolean" ||
-        typeof connection.sftpEnabled !== "boolean" ||
-        (typeof connection.parentId !== "string" && connection.parentId !== null) ||
-        !Number.isInteger(connection.order) ||
-        connection.order < 0 ||
-        Object.prototype.hasOwnProperty.call(connection, "password") ||
-        Object.prototype.hasOwnProperty.call(connection, "passphrase")
-      ) {
-        throw new Error("连接数据格式不正确");
-      }
-    }
-    for (const folder of savedFolders) {
-      if (
-        (typeof folder.parentId !== "string" && folder.parentId !== null) ||
-        !Number.isInteger(folder.order) ||
-        folder.order < 0
-      ) {
-        throw new Error("文件夹数据格式不正确");
-      }
-    }
-  }
-
   /** 从本地加载连接与文件夹列表 */
   async function init() {
-    store = await load(STORE_FILE, { defaults: {}, autoSave: false });
-    const savedConns = await store.get<ConnectionConfig[]>(STORE_KEY);
-    const savedFolders = await store.get<ConnectionFolder[]>(FOLDER_KEY);
-    connections.value = savedConns ?? [];
-    folders.value = savedFolders ?? [];
-    validateCurrentData(connections.value, folders.value);
-    expandedFolderIds.value = (await store.get<string[]>(EXPANDED_FOLDERS_KEY)) ?? [];
-    await refreshCredentialAvailability();
-    const folderIds = new Set(folders.value.map((folder) => folder.id));
-    const validExpandedIds = expandedFolderIds.value.filter((id) => folderIds.has(id));
-    if (validExpandedIds.length !== expandedFolderIds.value.length) {
-      expandedFolderIds.value = validExpandedIds;
-      await persist();
-    }
+    const data = await loadLocalData("connections");
+    connections.value = data.connections;
+    folders.value = data.folders;
+    expandedFolderIds.value = data.expandedFolderIds;
+    initialized = true;
   }
 
   /** 将当前连接与文件夹列表写回本地 */
   async function persist() {
-    const currentStore = store;
-    if (!currentStore) return;
+    if (!initialized) return;
     const connectionSnapshot = connections.value.map((connection) => ({
       ...stripConnectionSecrets(connection),
       tunnels: connection.tunnels.map((tunnel) => ({ ...tunnel })),
     }));
     const folderSnapshot = folders.value.map((folder) => ({ ...folder }));
     const expandedFolderSnapshot = [...expandedFolderIds.value];
-    const operation = persistQueue.then(async () => {
-      await currentStore.set(STORE_KEY, connectionSnapshot);
-      await currentStore.set(FOLDER_KEY, folderSnapshot);
-      await currentStore.set(EXPANDED_FOLDERS_KEY, expandedFolderSnapshot);
-      await currentStore.save();
-    });
+    const operation = persistQueue.then(() => saveLocalData("connections", {
+      connections: connectionSnapshot,
+      folders: folderSnapshot,
+      expandedFolderIds: expandedFolderSnapshot,
+    }));
     persistQueue = operation.catch(() => undefined);
     await operation;
   }
@@ -127,14 +76,14 @@ export const useConnectionsStore = defineStore("connections", () => {
     return error instanceof Error ? error.message : String(error);
   }
 
-  /** 尽力删除批量导入期间可能写入的系统凭据，返回清理失败信息 */
+  /** 尽力删除批量导入期间可能写入的本地凭据，返回清理失败信息 */
   async function cleanupImportedCredentials(keys: CredentialKey[]): Promise<string | null> {
     if (keys.length === 0) return null;
     try {
       await credentialsDeleteMany(keys);
       return null;
     } catch (error) {
-      return `清理本批系统凭据失败：${errorMessage(error)}`;
+      return `清理本批本地凭据失败：${errorMessage(error)}`;
     }
   }
 
@@ -214,7 +163,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     return new Map(rootOrderIds.map((id, index) => [id, index]));
   }
 
-  /** 将编辑器的凭据修改转换为系统凭据库写入或删除操作 */
+  /** 将编辑器的凭据修改转换为本地密码库写入或删除操作 */
   function collectSecretChange(
     id: string,
     kind: CredentialKey["kind"],
@@ -229,27 +178,6 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
     deletes.push({ kind, id });
     return false;
-  }
-
-  /** 检查系统凭据库中的凭据是否仍可用，并清理复制数据后失效的标记 */
-  async function refreshCredentialAvailability() {
-    const keys: CredentialKey[] = [];
-    for (const connection of connections.value) {
-      if (connection.hasPassword) keys.push({ kind: "connectionPassword", id: connection.id });
-      if (connection.hasPassphrase) keys.push({ kind: "connectionPassphrase", id: connection.id });
-    }
-    if (keys.length === 0) return;
-    const available = await credentialsCheckMany(keys);
-    let changed = false;
-    keys.forEach((key, index) => {
-      if (available[index]) return;
-      const connection = connections.value.find((item) => item.id === key.id);
-      if (!connection) return;
-      if (key.kind === "connectionPassword") connection.hasPassword = false;
-      else connection.hasPassphrase = false;
-      changed = true;
-    });
-    if (changed) await persist();
   }
 
   /** 计算同级末尾排序值 */
@@ -282,42 +210,28 @@ export const useConnectionsStore = defineStore("connections", () => {
     return true;
   }
 
-  /** 新增或更新连接及其系统凭据，返回连接标识 */
+  /** 新增或更新连接及其本地凭据，返回连接标识 */
   async function upsert(
     config: ConnectionDraft,
-    secretChanges?: ConnectionSecretChanges
+    secretChanges: ConnectionSecretChanges
   ): Promise<string> {
     if (!config.id) config.id = genId();
     const idx = connections.value.findIndex((c) => c.id === config.id);
     const parentId = config.parentId;
     const current = idx >= 0 ? connections.value[idx] : undefined;
-    const inferredChanges: ConnectionSecretChanges = secretChanges ?? {
-      password:
-        typeof config.password === "string"
-          ? config.password
-            ? { mode: "set", value: config.password }
-            : { mode: "clear" }
-          : { mode: "keep" },
-      passphrase:
-        typeof config.passphrase === "string"
-          ? config.passphrase
-            ? { mode: "set", value: config.passphrase }
-            : { mode: "clear" }
-          : { mode: "keep" },
-    };
     const writes: CredentialWrite[] = [];
     const deletes: CredentialKey[] = [];
     const passwordAvailable = collectSecretChange(
       config.id,
       "connectionPassword",
-      inferredChanges.password,
+      secretChanges.password,
       writes,
       deletes
     );
     const passphraseAvailable = collectSecretChange(
       config.id,
       "connectionPassphrase",
-      inferredChanges.passphrase,
+      secretChanges.passphrase,
       writes,
       deletes
     );
@@ -342,14 +256,14 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   /**
    * 原子追加一批导入连接和文件夹，并按完整根层标识顺序致密化排序。
-   * 系统凭据先于连接记录写入；任一步失败都会恢复原数组并尽力清理本批凭据。
+   * 本地凭据先于连接记录写入；任一步失败都会恢复原数组并尽力清理本批凭据。
    */
   async function importBatch(
     importedConnections: ConnectionConfig[],
     importedFolders: ConnectionFolder[],
     rootOrderIds: string[]
   ): Promise<void> {
-    if (!store) throw new Error("连接存储尚未初始化，无法导入连接");
+    if (!initialized) throw new Error("连接存储尚未初始化，无法导入连接");
     validateImportItems(importedConnections, importedFolders);
 
     const credentialWrites: CredentialWrite[] = [];
@@ -427,7 +341,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
   }
 
-  /** 删除连接及其系统凭据 */
+  /** 删除连接及其本地凭据 */
   async function remove(id: string) {
     connections.value = connections.value.filter((c) => c.id !== id);
     await persist();

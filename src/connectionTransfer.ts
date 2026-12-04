@@ -493,8 +493,8 @@ export function serializeConnectionExport(value: unknown): string {
 }
 
 /** 校验本地排序值是否可用于连接管理器比较 */
-function assertValidLocalOrder(order: number | undefined, label: string): void {
-  if (order === undefined || !Number.isInteger(order) || order < 0) {
+function assertValidLocalOrder(order: number, label: string): void {
+  if (!Number.isInteger(order) || order < 0) {
     throw transferError(`${label}的排序值必须是非负整数`);
   }
 }

@@ -21,7 +21,7 @@ const props = withDefaults(
   defineProps<{
     /** 待编辑的连接，null 表示新增 */
     model: ConnectionConfig | null;
-    /** 是否正在写入连接与系统凭据 */
+    /** 是否正在写入连接与本地凭据 */
     saving?: boolean;
   }>(),
   { saving: false }

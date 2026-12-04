@@ -7,7 +7,8 @@ import Icon from "./Icon.vue";
 import AppDialog from "./AppDialog.vue";
 import AppSelect from "./AppSelect.vue";
 import { pathIsDir } from "../api";
-import { createDefaultAppSettings, useSettingsStore, type AppSettings } from "../stores/settings";
+import { createDefaultAppSettings, useSettingsStore } from "../stores/settings";
+import type { AppSettings } from "../localDocuments";
 import { UI_SCALE_OPTIONS } from "../uiScale";
 import { MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE } from "../editorProtocol";
 

@@ -14,7 +14,7 @@ import Icon from "./Icon.vue";
 
 const props = defineProps<{
   /** 当前连接选择的代理 id */
-  modelValue?: string | null;
+  modelValue: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -45,7 +45,7 @@ const loadingPassword = ref(false);
 const passwordLoadFailed = ref(false);
 /** 关闭或切换编辑对象后丢弃过期的密码读取结果 */
 let passwordLoadSequence = 0;
-/** 是否正在保存代理及其系统凭据 */
+/** 是否正在保存代理及其本地凭据 */
 const savingProxy = ref(false);
 /** 待删除代理 */
 const deleteTarget = ref<ProxyConfig | null>(null);
@@ -240,8 +240,9 @@ async function confirmDelete() {
   if (!target) return;
   deleteTarget.value = null;
   try {
-    await proxiesStore.remove(target.id);
+    // 先解除引用，任何一次文件提交后都能独立加载。
     await connectionsStore.clearProxyReferences(target.id);
+    await proxiesStore.remove(target.id);
     if (props.modelValue === target.id) selectProxy(null);
   } catch (error) {
     alert(`删除代理失败：${String(error)}`);

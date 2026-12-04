@@ -1,58 +1,37 @@
 /**
- * 代理配置 store：管理可复用代理列表并通过 tauri-plugin-store 持久化到本地
+ * 代理配置 store：管理可复用代理列表并通过原生持久化层保存到本地
  */
 
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { load, type Store } from "@tauri-apps/plugin-store";
 import {
-  credentialsCheckMany,
+  loadLocalData,
+  saveLocalData,
   credentialsDeleteMany,
   credentialsSetMany,
 } from "../api";
 import type { CredentialKey, CredentialWrite, ProxyConfig, SecretChange } from "../types";
 import { genId } from "../utils";
 
-const STORE_FILE = "proxies.json";
-const STORE_KEY = "proxies";
-
 export const useProxiesStore = defineStore("proxies", () => {
   /** 已保存的代理列表 */
   const proxies = ref<ProxyConfig[]>([]);
 
-  let store: Store | null = null;
+  let initialized = false;
   /** 串行持久化队列，单次失败会被队列吸收但仍返回给原调用方 */
   let persistQueue: Promise<void> = Promise.resolve();
 
-  /** 校验当前版本的代理数据 */
-  function validateCurrentData(savedProxies: ProxyConfig[]): void {
-    for (const proxy of savedProxies) {
-      if (
-        typeof proxy.hasPassword !== "boolean" ||
-        Object.prototype.hasOwnProperty.call(proxy, "password")
-      ) {
-        throw new Error("代理数据格式不正确");
-      }
-    }
-  }
-
   /** 从本地加载代理列表 */
   async function init() {
-    store = await load(STORE_FILE, { defaults: {}, autoSave: false });
-    proxies.value = (await store.get<ProxyConfig[]>(STORE_KEY)) ?? [];
-    validateCurrentData(proxies.value);
-    await refreshCredentialAvailability();
+    proxies.value = (await loadLocalData("proxies")).proxies;
+    initialized = true;
   }
 
   /** 将当前代理列表写回本地 */
   async function persist() {
-    const currentStore = store;
-    if (!currentStore) return;
+    if (!initialized) return;
     const proxySnapshot = proxies.value.map((proxy) => stripProxySecret(proxy));
-    const operation = persistQueue.then(async () => {
-      await currentStore.set(STORE_KEY, proxySnapshot);
-      await currentStore.save();
-    });
+    const operation = persistQueue.then(() => saveLocalData("proxies", { proxies: proxySnapshot }));
     persistQueue = operation.catch(() => undefined);
     await operation;
   }
@@ -90,40 +69,15 @@ export const useProxiesStore = defineStore("proxies", () => {
     }
   }
 
-  /** 检查系统凭据库中的代理密码是否仍可用 */
-  async function refreshCredentialAvailability() {
-    const keys: CredentialKey[] = proxies.value
-      .filter((proxy) => proxy.hasPassword)
-      .map((proxy) => ({ kind: "proxyPassword", id: proxy.id }));
-    if (keys.length === 0) return;
-    const available = await credentialsCheckMany(keys);
-    let changed = false;
-    keys.forEach((key, index) => {
-      if (available[index]) return;
-      const proxy = proxies.value.find((item) => item.id === key.id);
-      if (!proxy) return;
-      proxy.hasPassword = false;
-      changed = true;
-    });
-    if (changed) await persist();
-  }
-
-  /** 新增或更新代理及其系统凭据，返回代理标识 */
-  async function upsert(config: ProxyConfig, passwordChange?: SecretChange): Promise<string> {
+  /** 新增或更新代理及其本地凭据，返回代理标识 */
+  async function upsert(config: ProxyConfig, passwordChange: SecretChange): Promise<string> {
     const id = config.id || genId();
     const current = proxies.value.find((proxy) => proxy.id === id);
-    const inferredChange: SecretChange = passwordChange ?? (
-      typeof config.password === "string"
-        ? config.password
-          ? { mode: "set", value: config.password }
-          : { mode: "clear" }
-        : { mode: "keep" }
-    );
     let hasPassword = current?.hasPassword ?? config.hasPassword;
-    if (inferredChange.mode === "set" && inferredChange.value) {
-      await credentialsSetMany([{ kind: "proxyPassword", id, value: inferredChange.value }]);
+    if (passwordChange.mode === "set" && passwordChange.value) {
+      await credentialsSetMany([{ kind: "proxyPassword", id, value: passwordChange.value }]);
       hasPassword = true;
-    } else if (inferredChange.mode === "clear") {
+    } else if (passwordChange.mode === "clear") {
       await credentialsDeleteMany([{ kind: "proxyPassword", id }]);
       hasPassword = false;
     }
@@ -137,10 +91,10 @@ export const useProxiesStore = defineStore("proxies", () => {
 
   /**
    * 原子追加一批导入代理，返回本批新增标识供后续跨 store 失败时撤销。
-   * 代理密码先写入系统凭据库，持久化失败时恢复原数组并尽力清理凭据。
+   * 代理密码先写入本地密码库，持久化失败时恢复原数组并尽力清理凭据。
    */
   async function importBatch(importedProxies: ProxyConfig[]): Promise<string[]> {
-    if (!store) throw new Error("代理存储尚未初始化，无法导入代理");
+    if (!initialized) throw new Error("代理存储尚未初始化，无法导入代理");
     validateImportItems(importedProxies);
     if (importedProxies.length === 0) return [];
 
@@ -189,10 +143,10 @@ export const useProxiesStore = defineStore("proxies", () => {
 
   /**
    * 撤销一批由 `importBatch` 新增的代理；调用方只能传入该方法返回的标识。
-   * 先移除持久化记录，再删除系统凭据，避免持久化失败时留下缺少密码的代理。
+   * 先移除持久化记录，再删除本地凭据，避免持久化失败时留下缺少密码的代理。
    */
   async function rollbackImported(ids: string[]): Promise<void> {
-    if (!store) throw new Error("代理存储尚未初始化，无法撤销导入代理");
+    if (!initialized) throw new Error("代理存储尚未初始化，无法撤销导入代理");
     const uniqueIds = Array.from(new Set(ids));
     if (uniqueIds.length === 0) return;
     const idSet = new Set(uniqueIds);
@@ -221,7 +175,7 @@ export const useProxiesStore = defineStore("proxies", () => {
     }
   }
 
-  /** 删除代理及其系统凭据 */
+  /** 删除代理及其本地凭据 */
   async function remove(id: string) {
     proxies.value = proxies.value.filter((proxy) => proxy.id !== id);
     await persist();

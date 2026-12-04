@@ -37,6 +37,7 @@ ZTShell 将终端、多会话、远程文件管理、传输任务和 Linux 监�
 
 - 连接管理器支持分组文件夹、搜索、排序和复制。
 - 可复用代理配置，并在单个连接中管理隧道配置。
+- 登录密码、私钥口令和代理密码由 ZTShell 在本地加密保存。备份时请保管好应用数据目录里的 `credentials` 文件夹。持有其中的密钥和密文即可读取密码。
 - 按会话采集远端系统信息、CPU、内存、磁盘、进程和网卡流量。
 
 ## 界面预览
@@ -98,7 +99,8 @@ npm run tauri build
 
 1. 同步 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 的应用版本。
 2. 新建 `release-notes/X.Y.Z.md`，填写该版本的更新说明；这份内容同时用于 Release 和应用内更新页面。
-3. 运行 `npm test` 和 `node scripts/release.mjs validate vX.Y.Z`，再推送对应标签。
+3. 在 `src-tauri/src/persistence/releases.json` 末尾登记本次版本。格式相同使用 `{"version":"X.Y.Z","migration":"unchanged"}`，格式变化则在 `persistence/chain.rs` 注册仅处理相邻版本的转换，并增加回归样本。
+4. 运行 `npm test`、`cargo test --locked --manifest-path src-tauri/Cargo.toml` 和 `node scripts/release.mjs validate vX.Y.Z`，再推送对应标签。
 
 ```bash
 git tag vX.Y.Z

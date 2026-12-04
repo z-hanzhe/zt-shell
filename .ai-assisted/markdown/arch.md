@@ -8,7 +8,7 @@
 
 ## 入口与数据流
 
-- 前端启动入口是 `src/main.ts`；主窗口根组件是 `App.vue`，文本编辑器通过窗口参数加载独立根组件。
+- `src/main.ts` 按窗口参数加载主窗口或独立编辑器。`MainWindow.vue` 完成[本地持久化](persistence.md)准备后挂载工作区 `App.vue`。
 - 前端经 `src/api.ts` 调用 Tauri 命令，命令层再协调 `SessionManager`、`TransferManager` 与 SSH 模块。
 - 共享类型定义位于 `src/types.ts` 与 `src-tauri/src/ssh/types.rs`；修改跨端数据结构时应同步核对两处。
 

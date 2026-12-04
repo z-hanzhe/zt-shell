@@ -9,8 +9,12 @@ import { createManifest, readRelease, stageAssets, validateSignature } from "./r
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "ztshell-release-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "src-tauri"));
+  mkdirSync(join(root, "src-tauri/src/persistence"), { recursive: true });
+  writeFileSync(join(root, "src-tauri/src/persistence/releases.json"), JSON.stringify([
+    { version: "1.0.0", migration: "legacyV0" }, { version: "1.2.3", migration: "unchanged" },
+  ]));
   mkdirSync(join(root, "release-notes"));
+  writeFileSync(join(root, "release-notes/1.0.0.md"), "首版数据格式");
   const key = Buffer.alloc(42);
   key.write("Ed");
   key.fill(7, 2, 10);
@@ -68,6 +72,20 @@ test("标签、版本、更新说明必须对应", (t) => {
   assert.throws(() => readRelease(root), /更新说明/);
   writeFileSync(join(root, "src-tauri/Cargo.toml"), 'version = "1.2.4"');
   assert.throws(() => readRelease(root), /版本号不一致/);
+});
+
+test("版本更新必须登记，中间发布过的无格式变化版本也不能跳过", (t) => {
+  const { root } = fixture(t);
+  writeFileSync(join(root, "release-notes/1.0.9.md"), "界面调整");
+  assert.throws(() => readRelease(root), /持久化迁移/);
+  const file = join(root, "src-tauri/src/persistence/releases.json");
+  const steps = JSON.parse(readFileSync(file, "utf8"));
+  steps.splice(1, 0, { version: "1.0.9", migration: "unchanged" });
+  writeFileSync(file, JSON.stringify(steps));
+  assert.equal(readRelease(root).version, "1.2.3");
+  steps.pop();
+  writeFileSync(file, JSON.stringify(steps));
+  assert.throws(() => readRelease(root), /持久化迁移/);
 });
 
 test("错误私钥和损坏签名在发布前被拒绝", (t) => {

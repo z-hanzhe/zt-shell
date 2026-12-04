@@ -63,22 +63,13 @@ pub async fn text_editor_window_exists(app: AppHandle, label: String) -> CmdResu
     .map_err(|error| format!("检查文本编辑器窗口失败：{error}"))?
 }
 
-/// 批量写入系统凭据库
+/// 批量写入本地密码库
 #[tauri::command]
 pub async fn credentials_set_many(
     credentials: State<'_, CredentialManager>,
     changes: Vec<CredentialWrite>,
 ) -> CmdResult<()> {
     map_err(credentials.set_many(changes).await)
-}
-
-/// 批量检查系统凭据是否存在，结果顺序与输入一致
-#[tauri::command]
-pub async fn credentials_check_many(
-    credentials: State<'_, CredentialManager>,
-    keys: Vec<CredentialKey>,
-) -> CmdResult<Vec<bool>> {
-    map_err(credentials.check_many(keys).await)
 }
 
 /// 读取连接编辑器使用的登录密码
@@ -129,7 +120,7 @@ pub async fn credentials_match_many(
     map_err(credentials.match_many(changes).await)
 }
 
-/// 批量删除系统凭据，不存在的凭据按幂等成功处理
+/// 批量删除本地凭据，不存在的凭据按幂等成功处理
 #[tauri::command]
 pub async fn credentials_delete_many(
     credentials: State<'_, CredentialManager>,
@@ -138,7 +129,7 @@ pub async fn credentials_delete_many(
     map_err(credentials.delete_many(keys).await)
 }
 
-/// 批量复制系统凭据
+/// 批量复制本地凭据
 #[tauri::command]
 pub async fn credentials_copy_many(
     credentials: State<'_, CredentialManager>,

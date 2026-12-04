@@ -2,10 +2,11 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { isTauri } from "@tauri-apps/api/core";
-import { load, type Store } from "@tauri-apps/plugin-store";
 import {
   credentialsDeleteMany,
   credentialsSetMany,
+  loadLocalData,
+  saveLocalData,
   updaterCheck,
   updaterDownload,
   updaterEnvironment,
@@ -86,7 +87,7 @@ export const useUpdatesStore = defineStore("updates", () => {
   const hasUpdate = computed(() => !!latest.value && latest.value.version !== skippedVersion.value);
   const busy = computed(() => initializing.value || saving.value || preparingInstall.value || ["checking", "downloading", "installing"].includes(phase.value));
   const skipped = computed(() => !!latest.value && latest.value.version === skippedVersion.value);
-  let store: Store | null = null;
+  let initialized = false;
   let initialization: Promise<void> | undefined;
 
   /** 启动时只初始化一次，按已保存偏好决定是否静默检查。 */
@@ -103,10 +104,10 @@ export const useUpdatesStore = defineStore("updates", () => {
       const environment = await updaterEnvironment();
       currentVersion.value = environment.version;
       canInstall.value = environment.canInstall;
-      store = await load("updater.json", { defaults: {}, autoSave: false });
-      const saved = await store.get<UpdatePreferences>("preferences");
-      if (saved) preferences.value = normalizeUpdatePreferences(saved);
-      skippedVersion.value = (await store.get<string>("skippedVersion")) ?? "";
+      const data = await loadLocalData("updater");
+      if (data.preferences) preferences.value = normalizeUpdatePreferences(data.preferences);
+      skippedVersion.value = data.skippedVersion ?? "";
+      initialized = true;
     } catch (reason) {
       error.value = `加载更新设置失败：${String(reason)}`;
       return;
@@ -163,14 +164,11 @@ export const useUpdatesStore = defineStore("updates", () => {
     const newCredentialId = passwordChange.mode === "set" ? next.proxyCredentialId : null;
     saving.value = true;
     try {
-      if (isTauri() && !store) throw new Error("更新设置尚未加载，请重启应用后重试");
+      if (isTauri() && !initialized) throw new Error("更新设置尚未加载，请重启应用后重试");
       if (passwordChange.mode === "set" && newCredentialId) {
         await credentialsSetMany([{ kind: "proxyPassword", id: newCredentialId, value: passwordChange.value }]);
       }
-      if (store) {
-        await store.set("preferences", next);
-        await store.save();
-      }
+      if (initialized) await saveLocalData("updater", { preferences: next });
       preferences.value = next;
       // 自动检查开关只影响下次启动，不使已有检查结果或下载包失效。
       if (networkChanged) {
@@ -179,8 +177,6 @@ export const useUpdatesStore = defineStore("updates", () => {
         error.value = "";
       }
     } catch (reason) {
-      // 保存失败时恢复插件内存快照，避免之后保存跳过记录时带入半完成的设置。
-      if (store) await store.set("preferences", previous).catch(() => undefined);
       if (newCredentialId) {
         await credentialsDeleteMany([{ kind: "proxyPassword", id: newCredentialId }]).catch(() => undefined);
       }
@@ -203,11 +199,8 @@ export const useUpdatesStore = defineStore("updates", () => {
     saving.value = true;
     error.value = "";
     try {
-      if (isTauri() && !store) throw new Error("更新设置尚未加载");
-      if (store) {
-        await store.set("skippedVersion", version);
-        await store.save();
-      }
+      if (isTauri() && !initialized) throw new Error("更新设置尚未加载");
+      if (initialized) await saveLocalData("updater", { skippedVersion: version });
       skippedVersion.value = version;
     } catch (reason) {
       error.value = `保存跳过记录失败：${String(reason)}`;

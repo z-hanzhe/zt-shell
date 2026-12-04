@@ -706,14 +706,17 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::env;
+    use std::{env, fs};
 
-    use russh::keys::decode_secret_key;
+    use russh::keys::{decode_secret_key, PublicKey};
     use russh::server::{self, Auth};
+    use serde_json::json;
     use tokio::net::TcpListener;
     use uuid::Uuid;
 
     use super::*;
+    use crate::credentials::CredentialManager;
+    use crate::persistence::{Persistence, Vault};
     use crate::ssh::{manager::SessionManager, monitor, process, types::ConnectOutcome};
 
     /// 测试 SSH 服务使用的 Ed25519 私钥，口令为 blabla
@@ -732,13 +735,30 @@ e+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx
     impl server::Handler for TestServer {
         type Error = russh::Error;
 
-        /// 测试服务接受任意密码，验证客户端能进入认证阶段
-        async fn auth_password(
+        /// 核验固定测试值，确保密码能够完整到达 SSH 认证阶段。
+        async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+            Ok(if user == "tester" && password == "password" {
+                Auth::Accept
+            } else {
+                Auth::reject()
+            })
+        }
+
+        /// 签名由 SSH 库验证；此测试服务只允许约定的用户和测试公钥。
+        async fn auth_publickey(
             &mut self,
-            _user: &str,
-            _password: &str,
+            user: &str,
+            public_key: &PublicKey,
         ) -> Result<Auth, Self::Error> {
-            Ok(Auth::Accept)
+            let authorized =
+                decode_secret_key(TEST_SERVER_KEY, Some("blabla")).expect("应能打开测试密钥");
+            Ok(
+                if user == "tester" && public_key.key_data() == authorized.public_key().key_data() {
+                    Auth::Accept
+                } else {
+                    Auth::reject()
+                },
+            )
         }
 
         /// 接受本地测试使用的 SSH 会话通道。
@@ -894,7 +914,7 @@ e+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx
             .expect("测试服务应取得监听地址")
             .port();
         let server_task = tokio::spawn(async move {
-            for _ in 0..2 {
+            for _ in 0..3 {
                 let (stream, _) = listener.accept().await.expect("测试连接应接入");
                 let config = server_config.clone();
                 tokio::spawn(async move {
@@ -906,7 +926,33 @@ e+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx
         let directory =
             std::env::temp_dir().join(format!("zt-shell-session-host-key-{}", Uuid::new_v4()));
         let store = HostKeyStore::new(directory.join("known_hosts.json"));
-        let config = test_connection(port);
+        let mut config = test_connection(port);
+        fs::create_dir_all(&directory).unwrap();
+        let saved_id = config.id.clone();
+        let mut old = serde_json::to_value(&config).unwrap();
+        // 历史业务文件不包含运行时代理快照，两个认证方式沿用同一保存标识。
+        let record = old.as_object_mut().unwrap();
+        for field in ["proxy", "hasPassword", "hasPassphrase"] {
+            record.remove(field);
+        }
+        record.insert("passphrase".into(), "blabla".into());
+        fs::write(
+            directory.join("connections.json"),
+            json!({"connections":[old]}).to_string(),
+        )
+        .unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        Persistence::new(directory.clone(), version.into(), String::new())
+            .prepare_without_system_for_test()
+            .unwrap();
+        let credentials = CredentialManager::new(Vault::new(&directory, version));
+        config.id = Uuid::new_v4().to_string();
+        config.has_password = true;
+        config.password = None;
+        credentials
+            .inject_connection_credentials(&mut config, saved_id.clone(), None)
+            .await
+            .unwrap();
         let first = tokio::time::timeout(
             Duration::from_secs(5),
             SshSession::connect(&config, store.clone(), None),
@@ -925,7 +971,7 @@ e+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx
         };
         let second = tokio::time::timeout(
             Duration::from_secs(5),
-            SshSession::connect(&config, store, Some(&approval)),
+            SshSession::connect(&config, store.clone(), Some(&approval)),
         )
         .await
         .expect("授权后握手不应超时")
@@ -951,6 +997,25 @@ e+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx
         assert!(rejected.is::<ExecRequestRejected>());
         drop(session);
 
+        // 已信任的同一主机改用加密私钥重连，口令仍从磁盘按连接标识取得。
+        let private_key = directory.join("测试私钥");
+        fs::write(&private_key, TEST_SERVER_KEY).unwrap();
+        config.auth_type = AuthType::PrivateKey;
+        config.private_key_path = Some(private_key.to_str().unwrap().into());
+        config.has_passphrase = true;
+        credentials
+            .inject_connection_credentials(&mut config, saved_id, None)
+            .await
+            .unwrap();
+        let reconnect = timeout(
+            Duration::from_secs(15),
+            SshSession::connect(&config, store, None),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(matches!(reconnect, SessionConnectOutcome::Connected(_)));
+        drop(reconnect);
         server_task.await.expect("测试服务任务应正常结束");
         let _ = tokio::fs::remove_dir_all(directory).await;
     }

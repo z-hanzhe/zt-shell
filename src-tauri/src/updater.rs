@@ -52,7 +52,7 @@ impl UpdateSource {
     }
 }
 
-/// 更新代理的非秘密配置，密码只允许从系统凭据库读取。
+/// 更新代理的非秘密配置，密码只允许从本地密码库读取。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProxy {
@@ -96,7 +96,7 @@ fn ensure_main_window(window: &WebviewWindow) -> Result<(), String> {
 }
 
 /// 校验代理地址，避免把认证信息明文写入更新偏好。
-fn parse_proxy(value: &str) -> Result<Url, String> {
+pub(crate) fn parse_proxy(value: &str) -> Result<Url, String> {
     let url = Url::parse(value.trim()).map_err(|_| "代理地址格式不正确".to_string())?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()

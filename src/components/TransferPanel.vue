@@ -14,7 +14,8 @@ import {
   transferRetryFailed,
 } from "../api";
 import { useTransfersStore } from "../stores/transfers";
-import { useSettingsStore, type TransferPathColumns } from "../stores/settings";
+import { useSettingsStore } from "../stores/settings";
+import type { TransferPathColumns } from "../localDocuments";
 import { hasOpenModal } from "../composables/useEscClose";
 import type { TransferStatus, TransferTask } from "../types";
 import { formatDuration, formatRate, formatSizeFixed } from "../utils";

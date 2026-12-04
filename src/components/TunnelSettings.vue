@@ -12,7 +12,7 @@ import Icon from "./Icon.vue";
 
 const props = defineProps<{
   /** 当前连接的隧道列表 */
-  modelValue?: TunnelConfig[];
+  modelValue: TunnelConfig[];
 }>();
 
 const emit = defineEmits<{
@@ -38,7 +38,7 @@ const editorError = ref("");
 const deleteTarget = ref<TunnelConfig | null>(null);
 
 /** 当前隧道列表 */
-const tunnels = computed(() => props.modelValue ?? []);
+const tunnels = computed(() => props.modelValue);
 
 /** 当前选中的隧道 */
 const selectedTunnel = computed(() =>

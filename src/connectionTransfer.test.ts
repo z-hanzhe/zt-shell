@@ -230,7 +230,7 @@ test("单连接导出脱离原文件夹，文件夹导出将所选子树提升�
   assert.equal(subtree.connections.some((item) => item.name === "外部连接"), false);
 });
 
-test("导出允许代理密码等待 Rust 从系统凭据库注入", () => {
+test("导出允许代理密码等待 Rust 从本地密码库注入", () => {
   const file = buildConnectionExport(
     { kind: "all" },
     {

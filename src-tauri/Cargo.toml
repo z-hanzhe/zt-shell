@@ -1,6 +1,6 @@
 [package]
 name = "zt-shell"
-version = "0.2.10"
+version = "1.0.0"
 description = "跨平台桌面 SSH 客户端"
 authors = ["hanzhe"]
 edition = "2021"
@@ -28,8 +28,6 @@ tauri-plugin-opener = "2"
 tauri-plugin-updater = "2.11"
 # 复用更新插件的 HTTP 客户端，为代理单独设置认证信息
 reqwest = { version = "0.13", default-features = false }
-# 连接配置等数据的本地持久化存储
-tauri-plugin-store = "2"
 # 本地文件选择/保存对话框（上传下载时选择本地路径）
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
@@ -57,5 +55,11 @@ uuid = { version = "1", features = ["v4"] }
 tauri-plugin-clipboard-manager = "2.3.2"
 # 单实例运行：禁止程序多开，再次启动时聚焦并显示已存在窗口
 tauri-plugin-single-instance = "2"
-# 使用系统原生凭据库保存连接密码、私钥口令和代理密码
+# 本地密码文件复用 SSH 已使用的加密后端和已有的 Base64 编码库
+ring = "0.17"
+base64 = "0.22"
+# 仅在升级时读取并清理旧版本写入的系统凭据
 keyring = "4.1.6"
+[target.'cfg(windows)'.dependencies]
+# 枚举当前用户凭据管理器中 ZTShell 的遗留条目
+windows-sys = { version = "0.59", features = ["Win32_Security_Credentials"] }

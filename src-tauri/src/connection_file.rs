@@ -10,7 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::io::AsyncReadExt;
 use tokio::sync::oneshot;
 
-use crate::credentials::{CredentialKind, CredentialManager};
+use crate::credentials::{CredentialKey, CredentialKind, CredentialManager};
 
 /** 连接导入导出文件允许的最大字节数。 */
 const MAX_CONNECTION_FILE_SIZE: u64 = 10 * 1024 * 1024;
@@ -23,7 +23,7 @@ const DEFAULT_EXPORT_FILE_NAME: &str = "ztshell-connections.json";
 pub struct ConnectionExportCredentialSource {
     /// 导出 JSON 中连接或代理的文件内引用。
     export_ref: String,
-    /// 系统凭据库使用的本地连接或代理稳定标识。
+    /// 本地密码库使用的本地连接或代理稳定标识。
     source_id: String,
 }
 
@@ -48,14 +48,14 @@ enum ExportCredentialTarget {
     ProxyPassword(usize),
 }
 
-/// 一项待从系统凭据库读取的导出凭据。
+/// 一项待从本地密码库读取的导出凭据。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ExportCredentialRequest {
     /// 凭据写入导出 JSON 的目标位置。
     target: ExportCredentialTarget,
-    /// 系统凭据类别。
+    /// 本地凭据类别。
     kind: CredentialKind,
-    /// 系统凭据库使用的本地稳定标识。
+    /// 本地密码库使用的本地稳定标识。
     source_id: String,
 }
 
@@ -173,7 +173,7 @@ fn ensure_sources_consumed(
     ))
 }
 
-/// 解析无秘密导出 JSON、校验来源映射并生成系统凭据读取计划。
+/// 解析无秘密导出 JSON、校验来源映射并生成本地凭据读取计划。
 fn prepare_connection_export(
     content: &str,
     credential_sources: ConnectionExportCredentialSources,
@@ -202,7 +202,7 @@ fn prepare_connection_export(
                 .ok_or_else(|| format!("缺少连接 [{export_ref}] 的凭据来源映射"))?;
             let auth_type = read_non_empty_text(record, "authType", &path)?;
 
-            // 无条件丢弃渲染层内容中的秘密，只允许系统凭据库覆盖目标字段。
+            // 无条件丢弃渲染层内容中的秘密，只允许本地密码库覆盖目标字段。
             record.insert("password".to_string(), Value::Null);
             record.insert("passphrase".to_string(), Value::Null);
             match auth_type.as_str() {
@@ -398,14 +398,23 @@ pub async fn save_connection_export_file(
         .map_err(|error| format!("无法读取所选连接导出路径：{error}"))?;
     let path = normalize_json_path(path);
 
-    let mut resolved = Vec::with_capacity(requests.len());
-    for request in requests {
-        let secret = credentials
-            .get_optional(request.kind, &request.source_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        resolved.push((request.target, secret));
-    }
+    let (targets, keys): (Vec<_>, Vec<_>) = requests
+        .into_iter()
+        .map(|request| {
+            (
+                request.target,
+                CredentialKey {
+                    kind: request.kind,
+                    id: request.source_id,
+                },
+            )
+        })
+        .unzip();
+    let secrets = credentials
+        .get_many(keys)
+        .await
+        .map_err(|error| error.to_string())?;
+    let resolved = targets.into_iter().zip(secrets).collect();
     apply_export_credentials(&mut document, resolved)?;
     let mut output = serde_json::to_string_pretty(&document)
         .map_err(|error| format!("生成连接导出文件失败：{error}"))?;
@@ -491,7 +500,7 @@ mod tests {
         assert!(ensure_size_allowed(MAX_CONNECTION_FILE_SIZE + 1).is_err());
     }
 
-    /// 来源映射应按认证与代理类型读取并注入正确的系统凭据。
+    /// 来源映射应按认证与代理类型读取并注入正确的本地凭据。
     #[test]
     fn maps_and_injects_export_credentials() {
         let content = r#"{
@@ -596,7 +605,7 @@ mod tests {
         );
     }
 
-    /// 系统凭据不存在时导出字段应保持为 null。
+    /// 本地凭据不存在时导出字段应保持为 null。
     #[test]
     fn keeps_export_secrets_null_when_credentials_are_absent() {
         let content = r#"{

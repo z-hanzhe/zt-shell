@@ -16,7 +16,7 @@ import { useProxiesStore } from "./stores/proxies";
 import type { CredentialMatch, ProxyConfig } from "./types";
 import { genId } from "./utils";
 
-/** 通过 Rust 比较系统凭据，为含密码的导入代理查找可复用本地代理。 */
+/** 通过 Rust 比较本地凭据，为含密码的导入代理查找可复用本地代理。 */
 async function matchSavedProxies(
   imported: readonly ConnectionExportProxyV1[],
   existing: readonly ProxyConfig[]

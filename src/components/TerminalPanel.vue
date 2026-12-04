@@ -11,7 +11,7 @@ import Terminal from "./Terminal.vue";
 import SystemInfoWorkspace from "./SystemInfoWorkspace.vue";
 import ProcessListWorkspace from "./ProcessListWorkspace.vue";
 import SettingsWorkspace from "./SettingsWorkspace.vue";
-import type { AppSettings } from "../stores/settings";
+import type { AppSettings } from "../localDocuments";
 import AppDialog from "./AppDialog.vue";
 import TerminalExtensions from "./TerminalExtensions.vue";
 import { transferList } from "../api";

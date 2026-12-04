@@ -29,7 +29,7 @@ import { useTransfersStore } from "./stores/transfers";
 import { useWorkspacesStore } from "./stores/workspaces";
 import { useUpdatesStore } from "./stores/updates";
 import type { ConnectionConfig } from "./types";
-import type { AppSettings } from "./stores/settings";
+import type { AppSettings } from "./localDocuments";
 import {
   closeAllTextEditorWindows,
   syncTextEditorFontSize,
@@ -48,7 +48,7 @@ const updatesStore = useUpdatesStore();
 
 /** 连接管理器弹窗可见性 */
 const showConnManager = ref(false);
-/** 连接、代理和系统凭据是否已完成初始化 */
+/** 连接、代理和本地凭据是否已完成初始化 */
 const connectionDataReady = ref(false);
 /** 初始化期间是否收到打开连接管理器的请求 */
 const pendingConnectionManagerOpen = ref(false);
@@ -448,7 +448,7 @@ onMounted(async () => {
   try {
     await Promise.all([
       (async () => {
-        // 凭据迁移串行执行，避免多个系统凭据库操作互相争用
+        // 串行检查已保存凭据，随后开放连接管理器。
         await connectionsStore.init();
         await proxiesStore.init();
         markConnectionDataReady();

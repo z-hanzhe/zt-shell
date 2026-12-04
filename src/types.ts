@@ -11,7 +11,7 @@ export interface UpdatePreferences {
   proxyUrl: string;
   /** 代理认证用户名，留空表示不认证 */
   proxyUsername: string;
-  /** 系统凭据库中的密码引用，不包含密码明文 */
+  /** 本地密码库中的密码引用，不包含密码明文 */
   proxyCredentialId: string | null;
 }
 
@@ -60,7 +60,7 @@ export interface ProxyConfig {
   username?: string;
   /** SOCKS5 密码或 HTTP Basic 密码 */
   password?: string;
-  /** 系统凭据库中是否已有代理密码 */
+  /** 本地密码库中是否已有代理密码 */
   hasPassword: boolean;
 }
 
@@ -93,11 +93,11 @@ export interface ConnectionConfig {
   username: string;
   authType: AuthType;
   password?: string;
-  /** 系统凭据库中是否已有登录密码 */
+  /** 本地密码库中是否已有登录密码 */
   hasPassword: boolean;
   privateKeyPath?: string;
   passphrase?: string;
-  /** 系统凭据库中是否已有私钥口令 */
+  /** 本地密码库中是否已有私钥口令 */
   hasPassphrase: boolean;
   /** 使用的共享代理 id，null 表示直连 */
   proxyId: string | null;
@@ -145,13 +145,13 @@ export interface ConnectResult {
   extensions: ExtensionEntry[];
 }
 
-/** 系统凭据类别 */
+/** 本地凭据类别 */
 export type CredentialKind =
   | "connectionPassword"
   | "connectionPassphrase"
   | "proxyPassword";
 
-/** 系统凭据定位键 */
+/** 本地凭据定位键 */
 export interface CredentialKey {
   /** 凭据类别 */
   kind: CredentialKind;
@@ -159,19 +159,19 @@ export interface CredentialKey {
   id: string;
 }
 
-/** 写入系统凭据库的凭据 */
+/** 写入本地密码库的凭据 */
 export interface CredentialWrite extends CredentialKey {
   /** 凭据明文，仅在写入调用期间存在 */
   value: string;
 }
 
-/** 与系统凭据库中已存代理密码进行比较的参数 */
+/** 与本地密码库中已存代理密码进行比较的参数 */
 export interface CredentialMatch extends CredentialKey {
   /** 候选明文，仅在比较调用期间存在 */
   value: string;
 }
 
-/** 复制系统凭据库中的凭据 */
+/** 复制本地密码库中的凭据 */
 export interface CredentialCopy {
   /** 凭据类别 */
   kind: CredentialKind;
@@ -199,7 +199,7 @@ export interface ConnectionSecretChanges {
 export interface ConnectionExportCredentialSource {
   /** 导出 JSON 中连接或代理的文件内引用 */
   exportRef: string;
-  /** 系统凭据库使用的本地连接或代理稳定标识 */
+  /** 本地密码库使用的本地连接或代理稳定标识 */
   sourceId: string;
 }
 

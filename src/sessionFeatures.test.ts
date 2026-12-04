@@ -68,20 +68,21 @@ function setup() {
 
 test("本机持久化及复制连接保留功能开关", async () => {
   setup();
-  const persisted = new Map();
+  const persisted = { connections: [], folders: [], expandedFolderIds: [] };
   const invoke = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = async (command, args) => {
-    if (command === "plugin:store|load") return 1;
-    if (command === "plugin:store|get") return [persisted.get(args.key), persisted.has(args.key)];
-    if (command === "plugin:store|set") {
-      persisted.set(args.key, structuredClone(args.value));
+    if (command === "persistence_load") return structuredClone(persisted);
+    if (command === "persistence_save") {
+      Object.assign(persisted, structuredClone(args.changes));
       return;
     }
     return invoke(command, args);
   };
   const store = useConnectionsStore();
   await store.init();
-  await store.upsert(connection({ monitorEnabled: false, sftpEnabled: false }));
+  await store.upsert(connection({ monitorEnabled: false, sftpEnabled: false }), {
+    password: { mode: "keep" }, passphrase: { mode: "keep" },
+  });
   const copyId = await store.duplicateConnection("feature-test");
   store.connections = [];
   await store.init();

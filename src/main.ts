@@ -11,7 +11,7 @@ async function bootstrap(): Promise<void> {
   const rootComponent =
     search.get("window") === "editor"
       ? (await import("./components/TextEditorWindow.vue")).default
-      : (await import("./App.vue")).default;
+      : (await import("./components/MainWindow.vue")).default;
   const app = createApp(rootComponent);
   app.use(createPinia());
   app.mount("#app");

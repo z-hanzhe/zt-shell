@@ -1,11 +1,11 @@
 mod commands;
 mod connection_file;
 mod credentials;
+mod persistence;
 mod ssh;
 mod updater;
 
-use credentials::CredentialManager;
-use ssh::host_keys::HostKeyStore;
+use persistence::Persistence;
 use ssh::manager::SessionManager;
 use ssh::transfer::TransferManager;
 use tauri::Manager;
@@ -23,22 +23,30 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::UpdateState::default())
-        .manage(CredentialManager::default())
         .manage(SessionManager::default())
         .manage(TransferManager::default())
         .setup(|app| {
-            let known_hosts_path = app.path().app_data_dir()?.join("known_hosts.json");
-            app.manage(HostKeyStore::new(known_hosts_path));
+            app.manage(Persistence::new(
+                app.path().app_data_dir()?,
+                app.package_info().version.to_string(),
+                app.path()
+                    .download_dir()
+                    .ok()
+                    .and_then(|p| p.into_os_string().into_string().ok())
+                    .unwrap_or_default(),
+            ));
             // 启动传输进度节流推送循环
             ssh::transfer::start_progress_loop(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            persistence::persistence_prepare,
+            persistence::persistence_load,
+            persistence::persistence_save,
             updater::updater_environment,
             updater::updater_check,
             updater::updater_download,
@@ -47,7 +55,6 @@ pub fn run() {
             connection_file::save_connection_export_file,
             commands::text_editor_window_exists,
             commands::credentials_set_many,
-            commands::credentials_check_many,
             commands::credentials_get_connection_password,
             commands::credentials_get_connection_passphrase,
             commands::credentials_get_proxy_password,

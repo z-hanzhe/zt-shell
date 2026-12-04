@@ -25,7 +25,23 @@ import type {
   UpdatePreferences,
   UpdateProgress,
 } from "./types";
+import type { LocalDocuments } from "./localDocuments";
 import { runTransferCreation } from "./transferClose";
+
+/** 主窗口挂载前准备本地数据。 */
+export function prepareLocalData(): Promise<void> {
+  return invoke("persistence_prepare");
+}
+
+/** 读取已准备好的当前格式快照。 */
+export function loadLocalData<K extends keyof LocalDocuments>(document: K): Promise<LocalDocuments[K]> {
+  return invoke("persistence_load", { document });
+}
+
+/** 原子提交同一文档的业务字段，其他键由原生层保留。 */
+export function saveLocalData<K extends keyof LocalDocuments>(document: K, changes: Partial<LocalDocuments[K]>): Promise<void> {
+  return invoke("persistence_save", { document, changes });
+}
 
 /** 检查编辑器的原生窗口是否仍存在，隐藏和最小化窗口仍返回存在 */
 export function textEditorWindowExists(label: string): Promise<boolean> {
@@ -81,14 +97,9 @@ export function sshConnect(
   });
 }
 
-/** 批量写入系统凭据库 */
+/** 批量写入本地密码库 */
 export function credentialsSetMany(changes: CredentialWrite[]): Promise<void> {
   return invoke("credentials_set_many", { changes });
-}
-
-/** 批量检查系统凭据是否存在，结果顺序与输入一致 */
-export function credentialsCheckMany(keys: CredentialKey[]): Promise<boolean[]> {
-  return invoke("credentials_check_many", { keys });
 }
 
 /** 读取连接编辑器使用的登录密码 */
@@ -111,12 +122,12 @@ export function credentialsMatchMany(changes: CredentialMatch[]): Promise<boolea
   return invoke("credentials_match_many", { changes });
 }
 
-/** 批量删除系统凭据 */
+/** 批量删除本地凭据 */
 export function credentialsDeleteMany(keys: CredentialKey[]): Promise<void> {
   return invoke("credentials_delete_many", { keys });
 }
 
-/** 批量复制系统凭据 */
+/** 批量复制本地凭据 */
 export function credentialsCopyMany(changes: CredentialCopy[]): Promise<void> {
   return invoke("credentials_copy_many", { changes });
 }
@@ -126,7 +137,7 @@ export function pickConnectionImportFile(): Promise<string | null> {
   return invoke("pick_connection_import_file");
 }
 
-/** 选择保存位置并由原生层注入系统凭据后写入连接导出文件 */
+/** 选择保存位置并由原生层注入本地凭据后写入连接导出文件 */
 export function saveConnectionExportFile(
   content: string,
   defaultFileName: string,

@@ -7,7 +7,10 @@ use std::sync::Arc;
 use anyhow::{anyhow, Context, Result};
 use russh::keys::ssh_key::{HashAlg, PublicKey};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use serde_json::Value;
+use tokio::{sync::Mutex, task::spawn_blocking};
+
+use crate::persistence::{require_current, PreparedWrite};
 
 use super::types::{HostKeyApproval, HostKeyChallenge, HostKeyConfirmationKind};
 
@@ -31,6 +34,7 @@ pub struct HostKeyStore {
 /// 主机密钥存储共享状态
 struct HostKeyStoreInner {
     path: PathBuf,
+    app_version: String,
     access: Mutex<()>,
 }
 
@@ -64,10 +68,17 @@ impl Default for KnownHostsFile {
 
 impl HostKeyStore {
     /// 使用指定文件创建应用主机密钥存储
+    #[cfg(test)]
     pub fn new(path: PathBuf) -> Self {
+        Self::with_version(path, env!("CARGO_PKG_VERSION").into())
+    }
+
+    /// 使用与本地持久化层相同的软件版本管理信任记录。
+    pub fn with_version(path: PathBuf, app_version: String) -> Self {
         Self {
             inner: Arc::new(HostKeyStoreInner {
                 path,
+                app_version,
                 access: Mutex::new(()),
             }),
         }
@@ -88,7 +99,7 @@ impl HostKeyStore {
         let algorithm = server_public_key.algorithm().to_string();
         let fingerprint = server_public_key.fingerprint(HashAlg::Sha256).to_string();
         let _guard = self.inner.access.lock().await;
-        let mut file = load_known_hosts(&self.inner.path).await?;
+        let mut file = load_known_hosts(&self.inner.path, &self.inner.app_version).await?;
         let existing_index = file
             .hosts
             .iter()
@@ -119,7 +130,7 @@ impl HostKeyStore {
                     fingerprint,
                     public_key,
                 };
-                save_known_hosts(&self.inner.path, &file).await?;
+                save_known_hosts(&self.inner.path, &file, &self.inner.app_version).await?;
                 return Ok(HostKeyVerification::Trusted);
             }
             return Ok(HostKeyVerification::ConfirmationRequired(challenge));
@@ -143,7 +154,7 @@ impl HostKeyStore {
                     fingerprint,
                     public_key,
                 });
-                save_known_hosts(&self.inner.path, &file).await?;
+                save_known_hosts(&self.inner.path, &file, &self.inner.app_version).await?;
             }
             return Ok(HostKeyVerification::Trusted);
         }
@@ -172,77 +183,42 @@ fn approval_matches(
     })
 }
 
-/// 从磁盘读取主机密钥文件；文件不存在时返回空记录
-async fn load_known_hosts(path: &Path) -> Result<KnownHostsFile> {
-    let bytes = match tokio::fs::read(path).await {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return load_interrupted_write(path).await;
-        }
-        Err(error) => {
-            return Err(error).context("读取主机密钥记录失败");
-        }
-    };
-    parse_known_hosts(&bytes)
-}
-
-/// 主文件缺失时尝试恢复一次未完成替换留下的临时文件
-async fn load_interrupted_write(path: &Path) -> Result<KnownHostsFile> {
-    let temporary_path = temporary_path(path);
-    let bytes = match tokio::fs::read(&temporary_path).await {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(KnownHostsFile::default()),
-        Err(error) => return Err(error).context("恢复主机密钥记录失败"),
-    };
-    let file = parse_known_hosts(&bytes)?;
-    replace_file(&temporary_path, path)
-        .await
-        .context("恢复主机密钥记录失败")?;
-    Ok(file)
-}
-
-/// 解析并校验主机密钥文件版本
-fn parse_known_hosts(bytes: &[u8]) -> Result<KnownHostsFile> {
-    let file: KnownHostsFile =
-        serde_json::from_slice(bytes).context("主机密钥记录已损坏，已阻止连接")?;
+/// 解析主机密钥文件，拒绝未知格式及不完整的信任记录。
+fn decode_known_hosts(value: &Value) -> Result<KnownHostsFile> {
+    let file = KnownHostsFile::deserialize(value)
+        .ok()
+        .context("主机密钥记录已损坏，已阻止连接")?;
     if file.version != KNOWN_HOSTS_VERSION {
         return Err(anyhow!("不支持的主机密钥记录版本：{}", file.version));
     }
     Ok(file)
 }
 
-/// 将主机密钥文件写入同目录临时文件后替换，避免并发写入产生半条记录
-async fn save_known_hosts(path: &Path, file: &KnownHostsFile) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .context("创建主机密钥存储目录失败")?;
-    }
-    let bytes = serde_json::to_vec_pretty(file).context("生成主机密钥记录失败")?;
-    let temporary_path = temporary_path(path);
-    tokio::fs::write(&temporary_path, bytes)
-        .await
-        .context("写入主机密钥临时记录失败")?;
-    replace_file(&temporary_path, path)
-        .await
+/// 升级之前使用与 SSH 连接相同的主机密钥校验规则。
+pub(crate) fn validate_known_hosts(value: &Value) -> Result<()> {
+    decode_known_hosts(value).map(|_| ())
+}
+
+/// 从磁盘读取已通过启动升级的主机密钥文件，首次信任前允许文件不存在。
+async fn load_known_hosts(path: &Path, current: &str) -> Result<KnownHostsFile> {
+    let bytes = match tokio::fs::read(path).await {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(KnownHostsFile::default()),
+        Err(error) => return Err(error).context("读取主机密钥记录失败"),
+    };
+    let value: Value = serde_json::from_slice(&bytes).context("主机密钥记录已损坏，已阻止连接")?;
+    require_current(&value, current)?;
+    decode_known_hosts(&value)
+}
+
+/// 连同软件版本一次性保存完整信任记录。
+async fn save_known_hosts(path: &Path, file: &KnownHostsFile, current: &str) -> Result<()> {
+    let mut value = serde_json::to_value(file)?;
+    value["appVersion"] = current.into();
+    let path = path.to_owned();
+    spawn_blocking(move || PreparedWrite::stage(&path, &value)?.commit())
+        .await?
         .context("保存主机密钥记录失败")
-}
-
-/// 返回与主机密钥文件同目录的临时文件路径
-fn temporary_path(path: &Path) -> PathBuf {
-    path.with_extension("json.tmp")
-}
-
-/// 跨平台替换目标文件；Windows 不允许 rename 直接覆盖时先移除旧文件
-async fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
-    match tokio::fs::rename(source, target).await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            tokio::fs::remove_file(target).await?;
-            tokio::fs::rename(source, target).await
-        }
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

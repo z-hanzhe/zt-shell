@@ -420,7 +420,7 @@ function collapseAllFolders() {
   saveExpandedFolders([]);
 }
 
-/** 导出指定范围，并由 Rust 在写文件前从系统凭据库注入明文凭据 */
+/** 导出指定范围，并由 Rust 在写文件前从本地密码库注入明文凭据 */
 async function exportConnections(scope: ConnectionExportScope) {
   if (transferBusy.value) return;
   const confirmed = await showConfirm(

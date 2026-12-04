@@ -5,7 +5,7 @@ import Icon from "./Icon.vue";
 import GeneralSettings from "./GeneralSettings.vue";
 import UpdateSettings from "./UpdateSettings.vue";
 import { useUpdatesStore } from "../stores/updates";
-import type { AppSettings } from "../stores/settings";
+import type { AppSettings } from "../localDocuments";
 
 defineProps<{ active: boolean; saveSettings: (settings: AppSettings) => Promise<void> }>();
 const emit = defineEmits<{

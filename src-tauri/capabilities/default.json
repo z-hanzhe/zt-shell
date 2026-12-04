@@ -20,7 +20,6 @@
     "core:webview:allow-get-all-webviews",
     "core:webview:allow-set-webview-zoom",
     "opener:default",
-    "store:default",
     "dialog:default",
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text"

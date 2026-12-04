@@ -96,6 +96,10 @@ jobs:
       - name: 安装前端依赖
         run: npm ci
 
+      - name: 验证本次发布的数据升级链
+        if: runner.os == 'Linux'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib persistence::tests
+
       - name: 清理缓存中的旧安装包
         run: |
           node -e "require('node:fs').rmSync('src-tauri/target/${{ matrix.rust-target }}/release/bundle', { recursive: true, force: true })"
