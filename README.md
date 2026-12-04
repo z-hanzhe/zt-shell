@@ -79,15 +79,12 @@ npm run tauri dev
 ### 构建安装包
 
 ```bash
-npm run build
 npm run tauri build
 ```
 
 构建结果位于 `src-tauri/target/` 下。发布版本可从 [Releases](https://github.com/z-hanzhe/zt-shell/releases) 获取。
 
-安装包会生成更新签名。本地构建前请在当前终端环境中提供 `ZTSHELL_PRIVATE_KEY` 和 `ZTSHELL_PRIVATE_KEY_PASSWORD`；`npm run tauri` 只会向需要签名的构建、打包和签名命令传递凭据，并为帮助、版本、开发和信息查询清除签名环境变量。私钥只用于构建，不应放入代码或前端环境变量。
-
-涉及签名时使用上述 `npm run tauri` 入口；直接运行 `npx tauri` 或 `cargo tauri` 会绕过项目的凭据保护。不要把私钥或口令直接写在命令行参数中，以免进入终端历史或进程参数。
+安装包由项目的 `npm run tauri` 入口构建并签名。请在当前终端环境中设置 `ZTSHELL_PRIVATE_KEY` 和 `ZTSHELL_PRIVATE_KEY_PASSWORD`。包装脚本仅向需要签名的命令传入密钥。直接运行 `npx tauri` 或 `cargo tauri` 会绕过这层保护。请将私钥和口令保存在构建环境中，避免通过源码、前端变量、命令行参数或终端历史泄露。
 
 ## 发布
 
@@ -109,7 +106,7 @@ git push origin vX.Y.Z
 
 标签须为 `X.Y.Z` 或 `vX.Y.Z`，更新源目前只发布稳定版。工作流上传期间使用草稿，附件齐全后自动公开；失败时可重跑，已经正式发布的版本不会被覆盖。
 
-应用默认在启动时静默检查一次更新，可在设置页关闭自动检查并改为手动检查。设置页支持打开当前更新源的发布页面、配置 HTTP / HTTPS 代理、下载更新或跳过本版本。下载完成后点击“安装并重启”，程序会先执行退出保护。旧版本若尚未包含更新功能，首次仍须手动安装包含此功能的版本。
+应用默认在启动时静默检查一次更新，可在设置页改为手动检查。设置页可打开 GitHub 发布页、选择更新源、配置 HTTP / HTTPS 代理、下载更新或跳过本版本。点击“安装并重启”后，程序会先执行退出保护。
 
 ## 许可证
 

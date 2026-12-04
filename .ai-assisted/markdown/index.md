@@ -2,25 +2,25 @@
 
 ## ⚠️ 全局陷阱速查表
 
-| 模块 | 陷阱 | 影响范围 |
-| --- | --- | --- |
-| 会话 | 前端生成的 `sessionId` 是前后端共同标识；重连必须复用它，否则会话相关状态无法延续。 | SSH、监控、文件管理、传输、文本编辑 |
-| 主机密钥 | 用户确认后必须使用所展示的完整公钥约束下一次握手；只传“已确认”状态会失去确认与重连之间的身份绑定。 | SSH、Tauri 调用、会话 |
-| Tauri 调用 | 前端调用参数使用 camelCase，Rust 命令参数使用 snake_case，由 Serde 自动映射。 | `api.ts`、`commands.rs`、类型定义 |
-| 调试 | 浏览器中的 Vite 页面不能调用 Tauri `invoke`；验证 SSH、文件和窗口能力须运行 `npm run tauri dev`。 | 所有原生能力 |
-| 工作区 | 会话页与工具页共享导航但不共享关闭生命周期；关闭会话页必须经过会话关闭保护，工具页只能移除自身视图。 | 会话、终端、监控、传输、文本编辑 |
+| 场景 | 触发条件 → 后果 → 正确做法 |
+| --- | --- |
+| 会话重连 | 换用新标识 → 监控、文档和传输失去会话归属 → 前后端复用首次建连时由前端生成的会话 ID。 |
+| 主机信任 | 只传“已确认” → 再次握手可能接受另一把密钥 → 将授权绑定到用户核对指纹时收到的完整公钥。 |
+| 工作区关闭 | 工具页沿用会话关闭流程 → 可能断开正在使用的 SSH → 工具页只关闭视图，会话页走关闭保护。 |
+| Tauri 调用 | 两端的多词参数命名不匹配 → 原生命令取参失败 → 前端用 camelCase，Rust 用 snake_case。 |
+| 本地验证 | 在浏览器里验证桌面能力 → 缺少原生运行时 → 用 `npm run tauri dev` 验证 SSH、文件和窗口行为。 |
 
-## 模块索引
+## 按任务选读
 
-| 文档 | 职责 | 主要入口 |
-| --- | --- | --- |
-| [架构](arch.md) | 应用分层、数据流与运行边界 | `App.vue`、`lib.rs` |
-| [SSH 内核](ssh-core.md) | 建连、终端、代理、隧道、会话生命周期和可中断远端命令 | `ssh/manager.rs`、`ssh/session.rs`、`ssh/remote_command.rs` |
-| [SFTP](sftp.md) | 远端文件操作、sudo 文件会话和可中断操作 | `ssh/sftp.rs`、`FileManager.vue` |
-| [传输](transfer.md) | 后台上传下载、打包下载、断点续传和任务控制 | `ssh/transfer.rs`、`TransferPanel.vue` |
-| [监控](monitor.md) | Linux 远端指标采集、进程查询与按会话展示 | `ssh/monitor.rs`、`ssh/process.rs`、`monitor.ts` |
-| [前端](frontend.md) | Vue 组件、Pinia 状态和独立编辑器窗口 | `main.ts`、`src/components/` |
-| [Tauri 命令](commands.md) | 前后端命令边界、托管状态和权限 | `commands.rs`、`api.ts` |
-| [本地持久化](persistence.md) | 应用版本升级、凭据迁入与文档原子保存 | `src-tauri/src/persistence/`、`MainWindow.vue` |
-| [软件更新](updater.md) | 设置工作区、更新提醒、代理与安装保护 | `SettingsWorkspace.vue`、`updates.ts`、`updater.rs` |
-| [发布](release.md) | 多平台签名构建和自动发布 | `.github/workflows/release.yml` |
+| 要处理的任务 | 模块文档 |
+| --- | --- |
+| 首次了解技术栈、窗口和进程分工 | [架构](arch.md) |
+| 工作区、编辑器、连接导入导出 | [前端](frontend.md) |
+| 跨端调用、命令注册、窗口权限 | [Tauri 命令](commands.md) |
+| 本地配置、版本迁移、密码保存 | [本地持久化](persistence.md) |
+| SSH 认证、终端、代理与隧道 | [SSH 内核](ssh-core.md) |
+| 远端文件操作、提权、归档 | [SFTP 文件管理](sftp.md) |
+| 上传下载、续传、任务关闭保护 | [传输任务](transfer.md) |
+| Linux 指标与进程 | [远程监控](monitor.md) |
+| 客户端检查、下载和安装更新 | [软件更新](updater.md) |
+| 版本校验、构建签名、发布 | [发布流水线](release.md) |
