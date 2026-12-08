@@ -30,6 +30,10 @@ const props = withDefaults(
     cancelText?: string;
     /** 确认按钮是否使用红色警示样式 */
     confirmDanger?: boolean;
+    /** 打开确认弹窗时先聚焦取消按钮。 */
+    focusCancel?: boolean;
+    /** 业务表单仍在加载或提交时禁用确认操作。 */
+    confirmDisabled?: boolean;
     /** 输入提示模板，使用 {value} 表示当前输入值 */
     hintTemplate?: string;
     /** 进行中弹窗的附加操作按钮文案，非空时显示红色警示按钮 */
@@ -63,6 +67,7 @@ const emit = defineEmits<{
 const inputValue = ref("");
 const inputRef = ref<HTMLInputElement | null>(null);
 const confirmButtonRef = ref<HTMLButtonElement | null>(null);
+const cancelButtonRef = ref<HTMLButtonElement | null>(null);
 /** 弹窗打开前拥有焦点的控件，用于关闭后恢复 */
 let previousFocus: HTMLElement | null = null;
 /** 焦点切换序号，避免快速开关时执行过期任务 */
@@ -97,6 +102,7 @@ function focusableControls(): HTMLElement[] {
 function focusDefaultControl(): void {
   if (!props.open || !isTopModal.value) return;
   const target =
+    (props.focusCancel ? cancelButtonRef.value : null) ??
     (props.type === "prompt" ? inputRef.value : confirmButtonRef.value) ??
     focusableControls()[0] ??
     dialogRef.value;
@@ -187,6 +193,8 @@ function requestCancel(event?: Event) {
     <div
       ref="dialogRef"
       class="modal dialog-draggable app-dialog"
+      :class="{ 'app-dialog-form': $slots.default }"
+      :aria-label="title"
       role="dialog"
       :aria-modal="isTopModal ? 'true' : 'false'"
       tabindex="-1"
@@ -210,6 +218,7 @@ function requestCancel(event?: Event) {
           :placeholder="placeholder"
           @keyup.enter="submit"
         />
+        <slot />
         <div v-if="hintText" class="app-dialog-hint">{{ hintText }}</div>
       </div>
       <div v-if="type !== 'loading' || loadingActionText" class="modal-footer">
@@ -221,12 +230,13 @@ function requestCancel(event?: Event) {
         >
           {{ loadingActionText }}
         </button>
-        <button v-if="type === 'confirm' || type === 'prompt'" class="btn" @click="requestCancel">
+        <button v-if="type === 'confirm' || type === 'prompt'" ref="cancelButtonRef" class="btn" @click="requestCancel">
           {{ cancelText }}
         </button>
         <button
           v-if="type !== 'loading'"
           ref="confirmButtonRef"
+          :disabled="confirmDisabled"
           :class="['btn', confirmDanger ? 'btn-danger' : 'btn-primary']"
           @click="submit"
         >
@@ -241,6 +251,7 @@ function requestCancel(event?: Event) {
 .app-dialog {
   width: 360px;
 }
+.app-dialog-form { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - var(--titlebar-height) - 24px); }
 .app-dialog-body {
   display: flex;
   flex-direction: column;

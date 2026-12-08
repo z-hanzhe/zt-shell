@@ -36,6 +36,7 @@
   /* 尺寸 */
   --titlebar-height: 34px;
   --tab-height: 32px;
+  --control-height: 28px;
   --radius: 3px;
 
   /* 兼容别名（浅色主题下的等价色，供既有组件引用） */
@@ -105,7 +106,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 28px;
+  height: var(--control-height);
   padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -154,7 +155,7 @@ body {
 
 /* 通用输入框 */
 .input {
-  height: 28px;
+  height: var(--control-height);
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -276,6 +277,41 @@ body {
   background: #e05555;
   color: #fff;
 }
+/* 弹窗表单默认将标签放在控件上方，dialog-form--horizontal 用于左右排列。 */
+.dialog-form {
+  --select-height: var(--control-height);
+  --select-radius: var(--radius);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  font-size: 1rem;
+}
+fieldset.dialog-form:not(.modal-body) { padding: 0; }
+.dialog-form > :is(label, .dialog-form-label) { color: var(--text-secondary); }
+.dialog-form > * + :is(label, .dialog-form-label) { margin-top: 6px; }
+.dialog-form .input { width: 100%; min-width: 0; font: inherit; }
+.dialog-form-control { display: grid; min-width: 0; gap: 4px; }
+.dialog-form-hint { color: var(--text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.dialog-form-message { grid-column: 1 / -1; }
+@media (min-width: 381px) {
+  .dialog-form--horizontal {
+    grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .dialog-form--horizontal > :is(label, .dialog-form-label) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: var(--control-height);
+    margin-top: 0;
+    text-align: right;
+  }
+}
+
 /* 弹窗正文文字允许选择，便于复制提示内容 */
 .modal-body,
 .modal-body * {

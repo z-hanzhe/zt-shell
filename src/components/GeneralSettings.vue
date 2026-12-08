@@ -16,7 +16,10 @@ const props = defineProps<{
   active: boolean;
   saveSettings: (settings: AppSettings) => Promise<void>;
 }>();
-const emit = defineEmits<{ (event: "preview-ui-scale", scale: number): void }>();
+const emit = defineEmits<{
+  (event: "preview-ui-scale", scale: number): void;
+  (event: "dirty-change", dirty: boolean): void;
+}>();
 const store = useSettingsStore();
 const form = reactive<AppSettings>({ ...store.settings });
 const submitting = ref(false);
@@ -27,6 +30,7 @@ const failed = ref(false);
 const dirty = computed(() => JSON.stringify(form) !== JSON.stringify(store.settings));
 
 watch(() => store.settings, (value) => Object.assign(form, value));
+watch(dirty, value => emit("dirty-change", value), { immediate: true });
 watch(() => [props.active, form.uiScale] as const, ([active, scale]) => {
   emit("preview-ui-scale", active ? scale : store.settings.uiScale);
 });
@@ -96,10 +100,6 @@ async function submit(): Promise<void> {
 
 <template>
   <form class="settings-page" @submit.prevent="submit">
-    <header class="settings-page-header">
-      <div><h1>设置</h1><p>让每一次连接，都更合你的习惯。</p></div>
-      <span v-if="dirty" class="settings-badge">未保存</span>
-    </header>
 
     <section class="settings-card">
       <h2><Icon name="panelLeft" :size="17" />界面与编辑</h2>

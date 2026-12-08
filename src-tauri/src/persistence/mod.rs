@@ -1,5 +1,6 @@
 //! 应用私有 JSON 的版本检查、迁移协调及普通读写边界。
 
+mod agent;
 mod chain;
 mod disk;
 mod legacy;
@@ -37,15 +38,19 @@ pub enum Document {
     Proxies,
     Settings,
     Updater,
+    AgentConfig,
+    AgentHistory,
     KnownHosts,
 }
 
 impl Document {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Connections,
         Self::Proxies,
         Self::Settings,
         Self::Updater,
+        Self::AgentConfig,
+        Self::AgentHistory,
         Self::KnownHosts,
     ];
 
@@ -61,13 +66,15 @@ impl Document {
         }
     }
 
-    /// 返回与历史版本相同的文件名。
+    /// 返回各持久化文档的固定文件名。
     fn filename(self) -> &'static str {
         match self {
             Self::Connections => "connections.json",
             Self::Proxies => "proxies.json",
             Self::Settings => "settings.json",
             Self::Updater => "updater.json",
+            Self::AgentConfig => "agent-config.json",
+            Self::AgentHistory => "agent-history.json",
             Self::KnownHosts => "known_hosts.json",
         }
     }
@@ -79,6 +86,13 @@ impl Document {
             Self::Proxies => &["proxies"],
             Self::Settings => &["settings", "transferPathColumns"],
             Self::Updater => &["preferences", "skippedVersion"],
+            Self::AgentConfig => &[
+                "providers",
+                "selection",
+                "thinkingSelections",
+                "agentSettings",
+            ],
+            Self::AgentHistory => &["conversations"],
             Self::KnownHosts => &["version", "hosts"],
         }
     }
@@ -89,6 +103,10 @@ impl Document {
             Self::Connections => json!({"connections": [], "folders": [], "expandedFolderIds": []}),
             Self::Proxies => json!({"proxies": []}),
             Self::KnownHosts => json!({"version": 1, "hosts": []}),
+            Self::AgentConfig => {
+                json!({"providers": [], "selection": "", "thinkingSelections": {}})
+            }
+            Self::AgentHistory => json!({"conversations": []}),
             _ => json!({}),
         };
         doc["appVersion"] = current.into();
@@ -191,9 +209,10 @@ impl Persistence {
         // 整个凭据目录被移走时，不能把已有连接覆盖成一个成功升级的空密码库。
         ensure!(
             !fresh
-                || versioned_accounts
+                || (versioned_accounts
                     .iter()
-                    .all(|key| data.entries.contains_key(key)),
+                    .all(|key| data.entries.contains_key(key))
+                    && agent::config(&documents[&Document::AgentConfig])?.is_empty()),
             "缺少已保存的密码，请恢复应用数据目录中的 credentials 文件夹后重试"
         );
         for (kind, list) in [

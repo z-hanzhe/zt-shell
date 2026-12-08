@@ -4,10 +4,12 @@
 //! 在 Rust 侧按相邻采样计算 CPU 与网卡速率，避免远端驻留服务与采样等待
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
+use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 use super::manager::SessionManager;
@@ -862,13 +864,30 @@ fn parse_monitor_data(
 
 /// 采集并解析一次监控数据
 pub async fn collect(manager: &SessionManager, session_id: &str) -> Result<MonitorData> {
-    let state = manager.monitor_state(session_id)?;
-    let mut state = state.lock().await;
-    let raw = timeout(MONITOR_TIMEOUT, manager.exec(session_id, MONITOR_SCRIPT))
+    let source = manager.monitor_state(session_id)?;
+    sample(manager, session_id, &source, true).await
+}
+
+/// 对固定连接执行一次内置采集；额外诊断只参照基线，避免扰动侧栏的采样间隔。
+pub(crate) async fn sample(
+    manager: &SessionManager,
+    session_id: &str,
+    source: &Arc<Mutex<MonitorRuntimeState>>,
+    advance_baseline: bool,
+) -> Result<MonitorData> {
+    let mut state = source.lock().await;
+    let session = manager.monitor_session(session_id, source)?;
+    if !advance_baseline && state.previous.is_none() {
+        return Err(anyhow!("正在建立性能监控基线，请稍后重试"));
+    }
+    let raw = timeout(MONITOR_TIMEOUT, session.exec_command(MONITOR_SCRIPT))
         .await
         .map_err(|_| anyhow!("监控数据采集超时"))??;
+    manager.monitor_session(session_id, source)?;
     let (data, snapshot) = parse_monitor_data(&raw, state.previous.as_ref())?;
-    state.previous = Some(snapshot);
+    if advance_baseline {
+        state.previous = Some(snapshot);
+    }
     Ok(data)
 }
 

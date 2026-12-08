@@ -147,22 +147,22 @@ onBeforeUnmount(() => {
               <span>{{ form.useProxy ? "启用" : "关闭" }}</span>
             </span>
           </label>
-          <fieldset class="proxy-fields" :disabled="locked">
-            <label class="proxy-field">
-              <span>代理 URL</span>
-              <input v-model="form.proxyUrl" class="input" type="url" placeholder="http://127.0.0.1:7897" :required="form.useProxy" />
-              <small>支持 HTTP / HTTPS 代理，用于检查和下载更新</small>
-            </label>
-            <label class="proxy-field">
-              <span>代理用户名</span>
-              <input v-model="form.proxyUsername" class="input" placeholder="请输入代理用户名" autocomplete="off" />
-              <small>选填，代理无需认证时留空</small>
-            </label>
-            <label class="proxy-field">
-              <span>代理密码</span>
-              <input v-model="password" class="input" type="password" placeholder="请输入代理密码" autocomplete="off" />
-              <small>选填，无需密码时留空</small>
-            </label>
+          <fieldset class="dialog-form proxy-fields" :disabled="locked">
+            <label for="update-proxy-url">代理 URL</label>
+            <div class="dialog-form-control">
+              <input id="update-proxy-url" v-model="form.proxyUrl" class="input" type="url" placeholder="http://127.0.0.1:7897" :required="form.useProxy" />
+              <small class="dialog-form-hint">支持 HTTP / HTTPS 代理，用于检查和下载更新</small>
+            </div>
+            <label for="update-proxy-username">代理用户名</label>
+            <div class="dialog-form-control">
+              <input id="update-proxy-username" v-model="form.proxyUsername" class="input" placeholder="请输入代理用户名" autocomplete="off" />
+              <small class="dialog-form-hint">选填，代理无需认证时留空</small>
+            </div>
+            <label for="update-proxy-password">代理密码</label>
+            <div class="dialog-form-control">
+              <input id="update-proxy-password" v-model="password" class="input" type="password" placeholder="请输入代理密码" autocomplete="off" />
+              <small class="dialog-form-hint">选填，无需密码时留空</small>
+            </div>
           </fieldset>
           <p v-if="error" class="proxy-error" role="alert">{{ error }}</p>
           <button v-if="passwordLoadFailed" class="btn password-retry" type="button" :disabled="loadingPassword" @click="loadPassword">重新读取</button>
@@ -190,27 +190,8 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--bg-panel);
 }
-.proxy-fields {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-  margin: 18px 0 0;
-  padding: 0;
-  border: 0;
-}
-.proxy-field {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-}
-.proxy-field .input {
-  width: 100%;
-  height: 32px;
-  border-radius: 5px;
-}
+.proxy-fields { margin-top: 16px; }
 .password-retry { margin-top: 8px; }
-.proxy-field small { color: var(--text-muted); line-height: 1.5; }
 .proxy-error { margin: 14px 0 0; color: var(--danger); line-height: 1.6; overflow-wrap: anywhere; }
 .update-proxy-dialog :focus-visible:not(.input) { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

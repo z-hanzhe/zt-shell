@@ -1,5 +1,6 @@
 //! 使用临时目录、合成历史记录和替身凭据库验证实际升级入口。
 
+mod agent;
 mod credentials;
 
 use std::{

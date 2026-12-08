@@ -15,6 +15,7 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import Icon from "./Icon.vue";
 import AppDialog from "./AppDialog.vue";
 import { terminalOpen, terminalWrite, terminalResize, pathIsDir, transferUpload } from "../api";
+import { snapshotTerminal, type TerminalScreen } from "../terminalScreen";
 import { useSettingsStore } from "../stores/settings";
 import { useEscClose } from "../composables/useEscClose";
 
@@ -50,6 +51,8 @@ let searchAddon: SearchAddon;
 let unlistenClose: UnlistenFn | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let opened = false;
+let instanceId = "";
+let channelGeneration = 0;
 // 原地重连期间抑制旧通道关闭事件，避免误将刚重连的会话标记为掉线
 let suppressClose = false;
 let pwdBuffer = "";
@@ -211,8 +214,9 @@ function capturePwdMarkers(bytes: Uint8Array) {
  * 创建终端输出的有序二进制 Channel：原始字节直接交给 xterm，
  * 并在捕获目录标记的同时，为未激活选项卡首个输出触发一次未读提示
  */
-function createDataChannel(t: Terminal): Channel<ArrayBuffer> {
+function createDataChannel(t: Terminal, generation: number): Channel<ArrayBuffer> {
   return new Channel<ArrayBuffer>((payload) => {
+    if (generation !== channelGeneration) return;
     const bytes = new Uint8Array(payload);
     capturePwdMarkers(bytes);
     t.write(bytes);
@@ -222,6 +226,20 @@ function createDataChannel(t: Terminal): Channel<ArrayBuffer> {
       emit("activity");
     }
   });
+}
+
+/** 打开输出通道后将当前视口绑定到原生连接实例。 */
+async function openChannel(t: Terminal): Promise<void> {
+  const generation = ++channelGeneration;
+  instanceId = "";
+  const id = await terminalOpen(props.sessionId, t.cols, t.rows, createDataChannel(t, generation));
+  if (generation === channelGeneration) instanceId = id;
+}
+
+/** 提取当前选项卡已呈现的文本，供本轮用户授权的状态工具读取。 */
+function readScreen(): TerminalScreen | null {
+  if (!props.connected || !instanceId || !term.value || suppressClose) return null;
+  return snapshotTerminal(term.value, props.sessionId, instanceId);
 }
 
 /** 初始化终端并绑定事件 */
@@ -341,9 +359,7 @@ async function setup() {
     });
   });
 
-  await enqueueTerminalCommand(() =>
-    terminalOpen(props.sessionId, t.cols, t.rows, createDataChannel(t))
-  );
+  await enqueueTerminalCommand(() => openChannel(t));
 
   // 尺寸自适应
   resizeObserver = new ResizeObserver(() => doFit());
@@ -404,9 +420,7 @@ async function reopen() {
   suppressClose = true;
   t.write("\r\n\x1b[33m[正在重连…]\x1b[0m\r\n");
   try {
-    await enqueueTerminalCommand(() =>
-      terminalOpen(props.sessionId, t.cols, t.rows, createDataChannel(t))
-    );
+    await enqueueTerminalCommand(() => openChannel(t));
     doFit();
     t.focus();
   } catch (error) {
@@ -696,6 +710,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  instanceId = "";
+  channelGeneration++;
   resizeObserver?.disconnect();
   unlistenClose?.();
   unlistenDragDrop?.();
@@ -705,7 +721,7 @@ onBeforeUnmount(() => {
 });
 
 // 暴露刷新方法供父组件在切换选项卡后调用
-defineExpose({ fit: doFit, activate, reopen, cdTo, requestCwd });
+defineExpose({ fit: doFit, activate, reopen, cdTo, requestCwd, readScreen });
 </script>
 
 <template>

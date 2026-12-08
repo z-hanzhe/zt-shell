@@ -6,7 +6,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::Document;
+use super::{agent, Document};
 use crate::ssh::{
     host_keys::validate_known_hosts,
     types::{ConnectionConfig, ProxyConfig},
@@ -179,6 +179,10 @@ pub(super) fn document(kind: Document, doc: &Value) -> Result<()> {
                 "跳过的版本记录格式错误"
             );
         }
+        Document::AgentConfig => {
+            agent::config(doc)?;
+        }
+        Document::AgentHistory => agent::history(doc)?,
         Document::KnownHosts => validate_known_hosts(doc)?,
     }
     Ok(())

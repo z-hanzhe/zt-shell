@@ -7,7 +7,7 @@ import { computed } from "vue";
 const props = withDefaults(
   defineProps<{
     /** 图标名称 */
-    name: string;
+    name: IconName;
     /** 尺寸（像素） */
     size?: number;
     /** 是否填充图标中的面板状态区域 */
@@ -17,7 +17,7 @@ const props = withDefaults(
 );
 
 /** 图标路径表，均为 24x24 视窗、stroke 风格 */
-const paths: Record<string, string> = {
+const paths = {
   folder:
     "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z",
   settings:
@@ -25,11 +25,16 @@ const paths: Record<string, string> = {
   panelLeft: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 3v18",
   panelBottom: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 15h18",
   panelRight: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 3v18",
+  aiChat: "M19 13v3a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7M17 2l1.4 3.6L22 7l-3.6 1.4L17 12l-1.4-3.6L12 7l3.6-1.4L17 2z",
+  history: "M3 4v5h5M3 9a9 9 0 1 1 0 6M12 7v5l3 2",
+  stop: "M6 6h12v12H6z",
   plus: "M12 5v14M5 12h14",
   close: "M18 6 6 18M6 6l12 12",
   refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15",
   terminal: "M4 17l6-6-6-6M12 19h8",
   file: "M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-7-7zM13 2v7h7",
+  tool: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18a2.1 2.1 0 0 0 3 3l6.3-6.3a4 4 0 0 0 5.4-5.4l-3 3-2-2 3-3z",
+  key: "M12.6 10a5.5 5.5 0 1 0 0 4H16v3h3v-3h2l2-2-2-2zM6 12h.01",
   archive:
     "M5 2h10l4 4v16H5V2zM15 2v4h4M8 8h8M12 11v2M12 15v2M12 19v2",
   image: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 16l5-5 5 5 4-4 4 4M16 8h.01",
@@ -62,6 +67,8 @@ const paths: Record<string, string> = {
   check: "M20 6 9 17l-5-5",
   triangleAlert: "M10.3 3.7 2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01",
 };
+
+export type IconName = keyof typeof paths;
 
 /** 面板展开时填充对应区域，其余图标继续只绘制轮廓 */
 const filledPaths: Record<string, string> = {

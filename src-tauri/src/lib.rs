@@ -1,3 +1,4 @@
+mod ai;
 mod commands;
 mod connection_file;
 mod credentials;
@@ -6,12 +7,14 @@ mod ssh;
 mod updater;
 
 use persistence::Persistence;
+use rustls::crypto::ring::default_provider;
 use ssh::manager::SessionManager;
 use ssh::transfer::TransferManager;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _ = default_provider().install_default();
     tauri::Builder::default()
         // 单例插件必须最先注册：再次启动时唤起并聚焦已运行的窗口，禁止多开
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -27,6 +30,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::UpdateState::default())
+        .manage(ai::Requests::default())
         .manage(SessionManager::default())
         .manage(TransferManager::default())
         .setup(|app| {
@@ -44,6 +48,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ai::ai_chat,
+            ai::ai_cancel,
+            ai::ai_confirm_operation,
+            ai::ai_save_key,
+            ai::ai_read_key,
+            ai::ai_delete_key,
             persistence::persistence_prepare,
             persistence::persistence_load,
             persistence::persistence_save,

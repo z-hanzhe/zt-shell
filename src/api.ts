@@ -27,6 +27,39 @@ import type {
 } from "./types";
 import type { LocalDocuments } from "./localDocuments";
 import { runTransferCreation } from "./transferClose";
+import type { AiProgress, AiReply, AiRequest } from "./ai";
+
+/** 保存一份 AI 密钥并返回凭据引用。 */
+export function aiSaveKey(secret: string): Promise<string> {
+  return invoke("ai_save_key", { secret });
+}
+
+/** 编辑密码框时从本地密码库读取现有内容。 */
+export function aiReadKey(keyRef: string): Promise<string> {
+  return invoke("ai_read_key", { keyRef });
+}
+
+/** 清理失效的提供商密钥。 */
+export function aiDeleteKey(keyRef: string): Promise<void> {
+  return invoke("ai_delete_key", { keyRef });
+}
+
+/** 在原生层发送对话，每次请求有独立的流式通道和完整最终结果。 */
+export function aiChat(request: AiRequest, onProgress: (event: AiProgress) => void): Promise<AiReply> {
+  const channel = new Channel<AiProgress>();
+  channel.onmessage = onProgress;
+  return invoke("ai_chat", { request, onProgress: channel });
+}
+
+/** 停止指定请求并释放原生网络连接。 */
+export function aiCancel(id: string): Promise<void> {
+  return invoke("ai_cancel", { id });
+}
+
+/** 仅回传本轮原生操作的确认结果，不接受替换命令或目标。 */
+export function aiConfirmOperation(id: string, token: string, allow: boolean): Promise<void> {
+  return invoke("ai_confirm_operation", { id, token, allow });
+}
 
 /** 主窗口挂载前准备本地数据。 */
 export function prepareLocalData(): Promise<void> {
@@ -156,14 +189,14 @@ export function sshDisconnect(sessionId: string, keepTransfers = false): Promise
 }
 
 /**
- * 开启终端。终端输出通过 ipc::Channel 按序接收 Raw 二进制数据
+ * 开启终端并取得本次建连的实例标识。终端输出通过 ipc::Channel 按序接收 Raw 二进制数据
  */
 export function terminalOpen(
   sessionId: string,
   cols: number,
   rows: number,
   onData: Channel<ArrayBuffer>
-): Promise<void> {
+): Promise<string> {
   return invoke("terminal_open", { sessionId, cols, rows, onData });
 }
 

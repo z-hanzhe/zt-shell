@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [vue()],
+  // 预构建后台高亮线程的依赖，首次展示代码块时保持开发窗口中的在途对话。
+  optimizeDeps: { include: ["highlight.js"] },
 
   build: {
     // xterm 6.0.0 在低于 ES2021 的二次压缩中会破坏 requestMode 作用域（xterm.js#5800）

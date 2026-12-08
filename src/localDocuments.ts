@@ -1,4 +1,7 @@
 /** 各个本地文档向业务层提供的当前格式，软件版本由原生层负责。 */
+import type { AgentSettings, ThinkingLevel } from "./agentConfig";
+import type { Conversation } from "./ai";
+import type { AiProvider } from "./aiProvider";
 import type { ConnectionConfig, ConnectionFolder, ProxyConfig, UpdatePreferences } from "./types";
 
 /** 应用设置项 */
@@ -27,10 +30,12 @@ export interface TransferPathColumns {
   remotePath: boolean;
 }
 
-/** 允许业务窗口访问的四份文档。 */
+/** 允许主窗口访问的业务文档。 */
 export interface LocalDocuments {
   connections: { connections: ConnectionConfig[]; folders: ConnectionFolder[]; expandedFolderIds: string[] };
   proxies: { proxies: ProxyConfig[] };
   settings: { settings?: AppSettings; transferPathColumns?: TransferPathColumns };
   updater: { preferences?: UpdatePreferences; skippedVersion?: string };
+  agentConfig: { providers: AiProvider[]; selection: string; thinkingSelections: Record<string, ThinkingLevel>; agentSettings?: AgentSettings };
+  agentHistory: { conversations: Conversation[] };
 }

@@ -364,34 +364,35 @@ const { isTop: isTopModal } = useEscClose(
           <span>{{ editing ? "编辑代理" : "新增代理" }}</span>
           <button class="modal-close" title="关闭" :disabled="savingProxy" @click="closeEditor">×</button>
         </div>
-        <fieldset class="modal-body proxy-form" :disabled="savingProxy || loadingPassword">
-          <label>名称</label>
-          <input class="input" v-model="draft.name" placeholder="代理名称" />
+        <fieldset class="modal-body dialog-form dialog-form--horizontal" :disabled="savingProxy || loadingPassword">
+          <label for="connection-proxy-name">名称</label>
+          <input id="connection-proxy-name" class="input" v-model="draft.name" placeholder="代理名称" />
 
-          <label>协议</label>
-          <select class="input" v-model="draft.proxyType">
+          <label for="connection-proxy-protocol">协议</label>
+          <select id="connection-proxy-protocol" class="input" v-model="draft.proxyType">
             <option value="socks4">SOCKS4</option>
             <option value="socks4a">SOCKS4A</option>
             <option value="socks5">SOCKS5</option>
             <option value="http">HTTP 1.1</option>
           </select>
 
-          <label>服务器</label>
-          <input class="input" v-model="draft.host" placeholder="IP 或域名" />
+          <label for="connection-proxy-host">服务器</label>
+          <input id="connection-proxy-host" class="input" v-model="draft.host" placeholder="IP 或域名" />
 
-          <label>端口</label>
-          <input class="input" type="number" min="1" max="65535" v-model.number="draft.port" />
+          <label for="connection-proxy-port">端口</label>
+          <input id="connection-proxy-port" class="input" type="number" min="1" max="65535" v-model.number="draft.port" />
 
           <template v-if="draft.proxyType === 'socks4' || draft.proxyType === 'socks4a'">
-            <label>用户标识</label>
-            <input class="input" v-model="draft.username" placeholder="选填" />
+            <label for="connection-proxy-user-id">用户标识</label>
+            <input id="connection-proxy-user-id" class="input" v-model="draft.username" placeholder="选填" />
           </template>
           <template v-else>
-            <label>用户名</label>
-            <input class="input" v-model="draft.username" placeholder="选填" />
+            <label for="connection-proxy-username">用户名</label>
+            <input id="connection-proxy-username" class="input" v-model="draft.username" placeholder="选填" />
 
-            <label>密码</label>
+            <label for="connection-proxy-password">密码</label>
             <input
+              id="connection-proxy-password"
               v-model="password"
               class="input"
               type="password"
@@ -401,7 +402,7 @@ const { isTop: isTopModal } = useEscClose(
             />
           </template>
 
-          <div v-if="editorError" class="proxy-error" role="alert">
+          <div v-if="editorError" class="dialog-form-message proxy-error" role="alert">
             {{ editorError }}
             <button v-if="passwordLoadFailed" class="btn password-retry" type="button" @click="loadPassword">重新读取</button>
           </div>
@@ -558,29 +559,11 @@ const { isTop: isTopModal } = useEscClose(
 .proxy-editor {
   width: min(440px, calc(100vw - 32px));
 }
-.proxy-form {
-  min-width: 0;
-  margin: 0;
-  border: 0;
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-.proxy-form label {
-  color: var(--text-secondary);
-  text-align: right;
-}
-.proxy-form .input {
-  width: 100%;
-  min-width: 0;
-}
 .password-retry {
   display: block;
   margin-top: 8px;
 }
 .proxy-error {
-  grid-column: 2;
   color: var(--danger);
   line-height: 1.5;
 }

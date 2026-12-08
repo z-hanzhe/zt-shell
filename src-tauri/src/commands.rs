@@ -188,7 +188,7 @@ pub async fn terminal_open(
     cols: u32,
     rows: u32,
     on_data: Channel<Response>,
-) -> CmdResult<()> {
+) -> CmdResult<String> {
     map_err(
         manager
             .open_terminal(app, &session_id, cols, rows, on_data)

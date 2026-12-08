@@ -169,9 +169,9 @@ watch(opened, (open, _previous, onCleanup) => {
       <span class="app-select-value">{{ selectedLabel }}</span>
       <Icon class="app-select-chevron" name="chevronRight" :size="14" aria-hidden="true" />
     </button>
-    <Teleport to="body">
+    <!-- 菜单脱离滚动区，同时沿用所属弹窗的遮罩层级。 -->
+    <Teleport v-if="opened" :to="trigger?.closest('[role=dialog]') ?? 'body'">
       <div
-        v-if="opened"
         :id="`${id}-listbox`"
         ref="menu"
         class="app-select-menu"
@@ -209,10 +209,10 @@ watch(opened, (open, _previous, onCleanup) => {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  height: 34px;
+  height: var(--select-height, 34px);
   padding: 0 11px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--select-radius, 6px);
   background: var(--bg-window);
   color: var(--text);
   font: inherit;

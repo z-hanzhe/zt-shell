@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};
 
 use super::Document;
@@ -96,6 +96,7 @@ pub(super) fn to_v1(
         Document::Settings => &["settings", "transferPathColumns"],
         Document::Updater => &["preferences", "skippedVersion"],
         Document::KnownHosts => &["version", "hosts"],
+        Document::AgentConfig | Document::AgentHistory => bail!("Agent 文档缺少软件版本号"),
     };
     ensure!(
         root.is_empty() || root.keys().any(|k| v0_keys.contains(&k.as_str())),
@@ -184,7 +185,7 @@ pub(super) fn to_v1(
             }
         }
         // 该文件从首个使用它的标签起就有自己的格式号及完整公钥。
-        Document::KnownHosts => {}
+        Document::KnownHosts | Document::AgentConfig | Document::AgentHistory => {}
     }
     Ok(())
 }

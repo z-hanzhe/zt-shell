@@ -392,7 +392,9 @@ impl SshSession {
 
     /// 在远端执行一条命令并返回标准输出（用于监控数据采集等一次性命令）
     pub async fn exec_command(self: &Arc<Self>, command: &str) -> Result<String> {
-        Ok(self.exec_command_inner(command, None, None).await?.stdout)
+        self.exec_command_inner(command, None, None, usize::MAX)
+            .await
+            .map(|output| output.stdout)
     }
 
     /// 在远端执行一条允许中断的命令，中断时终止远端进程组并关闭当前执行通道
@@ -402,16 +404,17 @@ impl SshSession {
         cancellation: &mut watch::Receiver<bool>,
     ) -> Result<String> {
         Ok(self
-            .exec_command_cancellable_output(command, cancellation)
+            .exec_command_cancellable_output(command, cancellation, usize::MAX)
             .await?
             .stdout)
     }
 
     /// 执行可中断命令，保留错误输出及远端退出状态。
-    pub(super) async fn exec_command_cancellable_output(
+    pub(crate) async fn exec_command_cancellable_output(
         self: &Arc<Self>,
         command: &str,
         cancellation: &mut watch::Receiver<bool>,
+        stdout_limit: usize,
     ) -> Result<ExecOutput> {
         let plan = CancellableCommandPlan::new(command);
         let output = self
@@ -419,6 +422,7 @@ impl SshSession {
                 plan.wrapped_command(),
                 Some(cancellation),
                 Some(plan.cancel_command()),
+                stdout_limit,
             )
             .await?;
         if plan.is_control_failure(&output.stdout) {
@@ -433,6 +437,7 @@ impl SshSession {
         command: &str,
         mut cancellation: Option<&mut watch::Receiver<bool>>,
         remote_cancel_command: Option<&str>,
+        stdout_limit: usize,
     ) -> Result<ExecOutput> {
         if cancellation
             .as_ref()
@@ -522,7 +527,10 @@ impl SshSession {
                 break;
             };
             match msg {
-                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                ChannelMsg::Data { data } => {
+                    let remaining = stdout_limit.saturating_sub(stdout.len());
+                    stdout.extend_from_slice(&data[..data.len().min(remaining)]);
+                }
                 ChannelMsg::ExtendedData { data, ext: 1 } => {
                     // 避免远端批量报错时累积过多诊断文本。
                     let remaining = (16 * 1024_usize).saturating_sub(stderr.len());
@@ -983,7 +991,7 @@ e+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx
         let session = Arc::new(session);
         let output = timeout(
             Duration::from_secs(5),
-            session.exec_command_inner("test", None, None),
+            session.exec_command_inner("test", None, None, usize::MAX),
         )
         .await
         .expect("等待远端退出状态不应超时")

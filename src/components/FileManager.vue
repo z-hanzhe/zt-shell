@@ -8,7 +8,7 @@ import { join as joinLocalPath } from "@tauri-apps/api/path";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import AppDialog from "./AppDialog.vue";
-import Icon from "./Icon.vue";
+import Icon, { type IconName } from "./Icon.vue";
 import PermissionDialog, { type PermissionDialogValue } from "./PermissionDialog.vue";
 import {
   sftpList,
@@ -413,8 +413,8 @@ function fileType(entry: FileEntry): string {
 }
 
 /** 根据文件条目选择图标及对应样式。 */
-function fileIcon(entry: FileEntry): { name: string; class: string } {
-  let name = "file";
+function fileIcon(entry: FileEntry) {
+  let name: IconName = "file";
   if (entry.isDir) {
     name = "folder";
   } else if (isExtractableArchive(entry.name)) {

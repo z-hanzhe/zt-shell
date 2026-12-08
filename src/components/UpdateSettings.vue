@@ -79,7 +79,6 @@ function size(bytes: number): string {
 
 <template>
   <div class="settings-page">
-    <header class="settings-page-header"><div><h1>检查更新</h1><p>新功能与改进，在这里与你见面。</p></div><span class="settings-badge">稳定版</span></header>
     <section class="settings-card update-overview" aria-live="polite">
       <div class="update-overview-top">
         <div class="update-hero">

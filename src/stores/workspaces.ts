@@ -85,6 +85,9 @@ export const useWorkspacesStore = defineStore("workspaces", () => {
   /** 当前激活的工作区选项卡标识 */
   const activeId = ref("");
 
+  /** 设置页内部导航，支持从右侧工作区直达提供商配置。 */
+  const settingsSection = ref<"general" | "ai" | "updates">("general");
+
   /** 当前激活的工作区选项卡 */
   const activeTab = computed(() => tabs.value.find((tab) => tab.id === activeId.value));
 
@@ -151,8 +154,10 @@ export const useWorkspacesStore = defineStore("workspaces", () => {
   }
 
   /** 打开或激活唯一设置页，不修改当前 SSH 会话上下文 */
-  function openSettings(): void {
+  function openSettings(section?: "general" | "ai" | "updates"): void {
+    if (section) settingsSection.value = section;
     if (!tabs.value.some((tab) => tab.type === "settings")) {
+      settingsSection.value = section ?? "general";
       tabs.value.push({ id: "settings", type: "settings", title: "设置" });
     }
     activeId.value = "settings";
@@ -219,6 +224,7 @@ export const useWorkspacesStore = defineStore("workspaces", () => {
     activeTab,
     openSession,
     openSettings,
+    settingsSection,
     openSystemInfo,
     openProcessList,
     activate,

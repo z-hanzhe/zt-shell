@@ -226,6 +226,11 @@ function requestActiveTerminalCwd() {
   return termRefs.value[store.activeId]?.requestCwd();
 }
 
+/** 按发送时的 SSH 标签标识读取视口，同一保存连接的多个标签各自拥有终端。 */
+function readTerminalScreen(id: string) {
+  return termRefs.value[id]?.readScreen() ?? null;
+}
+
 /** 在指定会话现有终端中重开通道，保留断线前的历史输出 */
 function reopenSession(id: string) {
   return termRefs.value[id]?.reopen();
@@ -723,6 +728,7 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+  readTerminalScreen,
   cdActiveTerminal,
   requestActiveTerminalCwd,
   reopenSession,
@@ -845,7 +851,7 @@ defineExpose({
           </div>
           <Terminal
             v-else
-            :ref="(el) => { if (el) termRefs[s.id] = el as any }"
+            :ref="(el) => { if (el) termRefs[s.id] = el as InstanceType<typeof Terminal>; else delete termRefs[s.id] }"
             :session-id="s.id"
             :connected="s.status === 'connected'"
             :sftp-enabled="s.config.sftpEnabled"

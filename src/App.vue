@@ -7,7 +7,7 @@
  * - 右下文件区固定像素高度，可拖拽调整
  * - 窗口缩放时仅右上终端区自适应，左宽与底高保持不变（满足需求）
  */
-import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
@@ -16,6 +16,7 @@ import TitleBar from "./components/TitleBar.vue";
 import MonitorPanel from "./components/MonitorPanel.vue";
 import TerminalPanel from "./components/TerminalPanel.vue";
 import BottomPanel from "./components/BottomPanel.vue";
+import AuxiliaryPanel from "./components/AuxiliaryPanel.vue";
 import ConnectionManager from "./components/ConnectionManager.vue";
 import AppDialog from "./components/AppDialog.vue";
 import HostKeyDialog from "./components/HostKeyDialog.vue";
@@ -37,6 +38,7 @@ import {
 } from "./editorWindows";
 import { isLiveSessionStatus } from "./sessionClose";
 import { applyUiScale } from "./uiScale";
+import { terminalScreenReader } from "./terminalScreen";
 
 const connectionsStore = useConnectionsStore();
 const proxiesStore = useProxiesStore();
@@ -64,6 +66,7 @@ const storageError = ref("");
 const hostKeyBusy = ref(false);
 /** 终端面板引用，用于文件区与终端互相同步路径 */
 const terminalPanelRef = ref<InstanceType<typeof TerminalPanel>>();
+provide(terminalScreenReader, id => terminalPanelRef.value?.readTerminalScreen(id) ?? null);
 /** 底部面板引用，用于根据终端路径更新文件管理器 */
 const bottomPanelRef = ref<InstanceType<typeof BottomPanel>>();
 
@@ -82,10 +85,10 @@ const pendingHostKeySession = computed(() =>
 );
 
 /** 面板尺寸（像素），左宽与底高固定，窗口缩放不改变 */
-const layout = reactive({ leftWidth: 258, bottomHeight: 300, rightWidth: 258 });
+const layout = reactive({ leftWidth: 258, bottomHeight: 300, rightWidth: 356 });
 
 /** 各面板尺寸约束（像素） */
-const LIMITS = { leftMin: 240, leftMax: 520, bottomMin: 120, bottomMax: 700, rightMin: 180, rightMax: 520 };
+const LIMITS = { leftMin: 240, leftMax: 520, bottomMin: 120, bottomMax: 700, rightMin: 258, rightMax: 640 };
 
 /** 当前拖拽状态 */
 let dragging: "left" | "bottom" | "right" | null = null;
@@ -102,7 +105,7 @@ function togglePanel(panel: "left" | "bottom" | "right") {
   } else {
     panels[panel] = !panels[panel];
   }
-  terminalPanelRef.value?.focusActiveWorkspace();
+  if (panel !== "right" || !panels.right) terminalPanelRef.value?.focusActiveWorkspace();
 }
 
 /** 开始拖拽右侧分隔条 */
@@ -564,8 +567,7 @@ onBeforeUnmount(() => {
         :style="{ width: layout.rightWidth + 'px' }"
         aria-label="右侧面板"
       >
-        <div class="auxiliary-title">右侧面板</div>
-        <div class="auxiliary-empty">功能暂未实现</div>
+        <AuxiliaryPanel :visible="panels.right" />
       </aside>
     </div>
 
@@ -697,25 +699,8 @@ onBeforeUnmount(() => {
 .auxiliary-pane {
   display: flex;
   flex-direction: column;
-  background: var(--bg-panel);
-}
-.auxiliary-title {
-  display: flex;
-  align-items: center;
-  min-height: var(--tab-height);
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.auxiliary-empty {
-  flex: 1;
-  display: grid;
-  place-content: center;
-  padding: 12px;
-  color: var(--text-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
+  max-width: 42%;
+  background: var(--bg-window);
 }
 
 /* 右侧面板占据剩余空间，纵向布局 */

@@ -21,6 +21,7 @@
 | SSH 认证、终端、代理与隧道 | [SSH 内核](ssh-core.md) |
 | 远端文件操作、提权、归档 | [SFTP 文件管理](sftp.md) |
 | 上传下载、续传、任务关闭保护 | [传输任务](transfer.md) |
+| Agent 聊天、模型提供商与 SSH 工具授权 | [AI Agent](ai.md) |
 | Linux 指标与进程 | [远程监控](monitor.md) |
 | 客户端检查、下载和安装更新 | [软件更新](updater.md) |
 | 版本校验、构建签名、发布 | [发布流水线](release.md) |

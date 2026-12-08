@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc::UnboundedSender, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::host_keys::HostKeyStore;
 use super::monitor::MonitorRuntimeState;
@@ -26,8 +27,14 @@ const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 单个会话持有的运行时资源
 struct SessionEntry {
+    /// 区分复用同一选项卡标识的多次建连。
+    instance_id: String,
     /// SSH 连接会话
     session: Arc<SshSession>,
+    /// 确认运维操作时显示本次认证的实际目标。
+    target_label: String,
+    /// 对话中用于辨识连接的显示名称。
+    display_name: String,
     /// 登录密码（用于 sudo 提权时复用，密码认证时才有）
     login_password: Option<String>,
     /// 终端通道控制发送端（打开终端后写入）
@@ -46,6 +53,16 @@ struct SessionEntry {
     tunnel_tasks: Mutex<Vec<JoinHandle<()>>>,
     /// 本会话全部隧道连接的取消信号
     tunnel_cancel_tx: watch::Sender<bool>,
+}
+
+/// Agent 本轮授权绑定到已认证连接的实例，断开时撤销等待和执行中的操作。
+pub(crate) struct AgentSession {
+    pub instance_id: String,
+    pub session: Arc<SshSession>,
+    pub label: String,
+    pub name: String,
+    pub closed: watch::Receiver<bool>,
+    pub monitor: Option<Arc<Mutex<MonitorRuntimeState>>>,
 }
 
 /// 单个可中断文件操作的控制信息
@@ -92,7 +109,7 @@ impl SessionManager {
                 let _ = tx.send(TerminalCommand::Close);
             }
         }
-        let _ = entry.tunnel_cancel_tx.send(true);
+        entry.tunnel_cancel_tx.send_replace(true);
         if let Ok(mut guard) = entry.tunnel_tasks.try_lock() {
             for task in guard.drain(..) {
                 task.abort();
@@ -129,7 +146,13 @@ impl SessionManager {
         )
         .await;
         let entry = Arc::new(SessionEntry {
+            instance_id: Uuid::new_v4().to_string(),
             session,
+            display_name: config.name.clone(),
+            target_label: format!(
+                "{} · {}@{}:{}",
+                config.name, config.username, config.host, config.port
+            ),
             login_password: config.password.clone(),
             terminal_tx: Mutex::new(None),
             sftp_enabled: config.sftp_enabled,
@@ -142,7 +165,9 @@ impl SessionManager {
             tunnel_tasks: Mutex::new(tunnel_result.tasks),
             tunnel_cancel_tx,
         });
-        self.sessions.insert(config.id.clone(), entry);
+        if let Some(old) = self.sessions.insert(config.id.clone(), entry) {
+            Self::close_entry(old);
+        }
         // 代理失败时建连已提前返回错误，能走到此处说明代理必然可用
         let mut extensions = Vec::new();
         if let Some(proxy) = &config.proxy {
@@ -189,6 +214,19 @@ impl SessionManager {
             .ok_or_else(|| anyhow!("会话不存在或已断开：{}", session_id))
     }
 
+    /// 在请求建立时固定连接身份及关闭信号，迟到的调用不能重定向到重连后的实例。
+    pub(crate) fn agent_session(&self, id: &str) -> Result<AgentSession> {
+        let entry = self.entry(id)?;
+        Ok(AgentSession {
+            instance_id: entry.instance_id.clone(),
+            session: entry.session.clone(),
+            label: entry.target_label.clone(),
+            name: entry.display_name.clone(),
+            closed: entry.tunnel_cancel_tx.subscribe(),
+            monitor: entry.monitor_state.clone(),
+        })
+    }
+
     /// 为指定会话开启终端通道
     pub async fn open_terminal(
         &self,
@@ -197,7 +235,7 @@ impl SessionManager {
         cols: u32,
         rows: u32,
         on_data: Channel<Response>,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let entry = self.entry(session_id)?;
         let close_app = app.clone();
         let close_session_id = session_id.to_string();
@@ -224,7 +262,7 @@ impl SessionManager {
             )
             .await?;
         *entry.terminal_tx.lock().await = Some(tx);
-        Ok(())
+        Ok(entry.instance_id.clone())
     }
 
     /// 向终端写入用户输入
@@ -264,6 +302,23 @@ impl SessionManager {
             .ok_or_else(|| anyhow!("性能监控功能未开启"))
     }
 
+    /// 将采集锁和实际传输通道绑定到同一次建连，重连后的同名会话须重新授权。
+    pub(super) fn monitor_session(
+        &self,
+        session_id: &str,
+        expected: &Arc<Mutex<MonitorRuntimeState>>,
+    ) -> Result<Arc<SshSession>> {
+        let entry = self.entry(session_id)?;
+        if !entry
+            .monitor_state
+            .as_ref()
+            .is_some_and(|state| Arc::ptr_eq(state, expected))
+        {
+            return Err(anyhow!("服务器会话已变化，请重新选择诊断目标"));
+        }
+        Ok(entry.session.clone())
+    }
+
     /// 在远端执行允许中断的一次性命令
     pub async fn exec_cancellable(
         &self,
@@ -287,7 +342,7 @@ impl SessionManager {
     ) -> Result<ExecOutput> {
         self.entry(session_id)?
             .session
-            .exec_command_cancellable_output(command, cancellation)
+            .exec_command_cancellable_output(command, cancellation, usize::MAX)
             .await
     }
 

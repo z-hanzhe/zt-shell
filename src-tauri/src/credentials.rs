@@ -3,12 +3,18 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::task;
+use uuid::Uuid;
 
 use crate::persistence::Vault;
 use crate::ssh::types::{AuthType, ConnectionConfig};
+
+/// AI 密钥使用独立账户名空间，与连接和代理凭据隔离。
+fn agent_account(id: Uuid) -> String {
+    format!("v1:agent-key:{id}")
+}
 
 /// 启动迁移完成后才注册，所有凭据读改写在阻塞线程中串行执行。
 pub struct CredentialManager {
@@ -140,6 +146,44 @@ impl CredentialManager {
         })
         .await
         .map_err(|_| anyhow!("本地凭据任务中断"))?
+    }
+
+    /// 分配专用账户，通用 SSH 凭据命令无法定位 Agent 密钥。
+    pub(crate) async fn save_agent_key(&self, secret: String) -> Result<String> {
+        ensure!(
+            !secret.is_empty()
+                && secret.len() <= 2048
+                && secret.bytes().all(|b| b.is_ascii_graphic()),
+            "请填写有效的 API 密钥"
+        );
+        let id = Uuid::new_v4();
+        self.access(true, move |entries| {
+            entries.insert(agent_account(id), secret);
+            Ok(id.to_string())
+        })
+        .await
+    }
+
+    /// 只从本地密码库读取指定 Agent 引用，缺失时提示重新配置。
+    pub(crate) async fn read_agent_key(&self, key_ref: &str) -> Result<String> {
+        let id = Uuid::parse_str(key_ref).context("AI 密钥引用无效")?;
+        self.access(false, move |entries| {
+            entries
+                .get(&agent_account(id))
+                .cloned()
+                .context("无法读取已保存的 AI 密钥，请重新配置")
+        })
+        .await
+    }
+
+    /// 在提供商配置提交后幂等清理已释放的密钥。
+    pub(crate) async fn delete_agent_key(&self, key_ref: &str) -> Result<()> {
+        let id = Uuid::parse_str(key_ref).context("AI 密钥引用无效")?;
+        self.access(true, move |entries| {
+            entries.remove(&agent_account(id));
+            Ok(())
+        })
+        .await
     }
 
     /// 批量保存密码。
