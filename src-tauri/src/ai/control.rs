@@ -61,7 +61,7 @@ impl Requests {
             .as_mut()
             .filter(|a| a.id == id && !*a.cancel.borrow())
             .ok_or("操作确认已失效")?;
-        if !active.pending.as_ref().is_some_and(|(t, _)| t == token) {
+        if active.pending.as_ref().is_none_or(|(t, _)| t != token) {
             return Err("操作确认已失效".into());
         }
         let (_, sender) = active.pending.take().ok_or("操作确认已失效")?;

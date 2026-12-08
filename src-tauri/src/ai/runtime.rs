@@ -153,7 +153,6 @@ async fn operate(
 /// 工具卡的状态由原生执行结果决定，与后续模型生成是否成功独立。
 async fn perform(
     audit_dir: Option<&Path>,
-    sessions: &SessionManager,
     targets: &Targets<'_>,
     call: &ToolCall,
     step: usize,
@@ -214,7 +213,7 @@ async fn perform(
         let monitor = target.monitor.as_ref().ok_or("目标连接未启用性能监控")?;
         guard
             .wait(async {
-                monitor::sample(sessions, id, monitor, false)
+                monitor::sample(targets.manager, id, monitor, false)
                     .await
                     .map(|data| {
                         (
@@ -334,7 +333,6 @@ pub(super) async fn run(
                 } => {
                     let (result, record) = perform(
                         audit_dir,
-                        sessions,
                         &targets,
                         &call,
                         step,

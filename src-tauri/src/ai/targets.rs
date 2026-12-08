@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 pub(super) struct Targets<'a> {
+    /// 用于在采样前后核对会话实例。
+    pub manager: &'a SessionManager,
     main: (&'a str, AgentSession),
     others: BTreeMap<String, AgentSession>,
     pub screen: Option<&'a TerminalScreen>,
@@ -15,7 +17,10 @@ pub(super) struct Targets<'a> {
 
 impl<'a> Targets<'a> {
     /// 校验主会话，屏幕快照须和提问时的选项卡及本次 SSH 建连同时匹配。
-    pub(super) fn bind(request: &'a ChatRequest, manager: &SessionManager) -> Result<Self, String> {
+    pub(super) fn bind(
+        request: &'a ChatRequest,
+        manager: &'a SessionManager,
+    ) -> Result<Self, String> {
         let id = request.current_session_id.as_str();
         let main = manager
             .agent_session(id)
@@ -37,6 +42,7 @@ impl<'a> Targets<'a> {
             }
         }
         Ok(Self {
+            manager,
             main: (id, main),
             others,
             screen,
